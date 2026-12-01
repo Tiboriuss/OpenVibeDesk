@@ -65,11 +65,13 @@ export function useWorkspaceModules() {
   return { modules, loading, error: failed ? locale === 'en' ? 'Could not load modules.' : 'Module konnten nicht geladen werden.' : '' };
 }
 
-export function moduleViews(modules: ModuleInfo[]) {
-  return modules.filter(module => module.status === 'ready' && module.manifest).flatMap(module => {
+export function moduleViews(modules: ModuleInfo[], openView?: { moduleId: string; viewId: string }) {
+  return modules.flatMap(module => {
     const adapter = module.source === 'builtin' ? adapters[module.id] : undefined;
     return (module.manifest?.contributions?.views ?? []).flatMap(view => {
-      const Component = view.renderer ? adapter?.views[view.renderer] : typeof ('entry' in view ? view.entry : undefined) === 'string' ? externalView(module.id, view.id) : undefined;
+      // A stopped backend must leave an already open editor available for copying or discarding edits.
+      if (module.status !== 'ready' && !(module.status === 'invalid' && view.lifecycle && openView?.moduleId === module.id && openView.viewId === view.id)) return [];
+      const Component = view.renderer ? adapter?.views[view.renderer] : typeof ('entry' in view ? view.entry : undefined) === 'string' ? externalView(module.id, view.id, view.lifecycle) : undefined;
       return Component ? [{ ...view, moduleId: module.id, Component }] : [];
     });
   });
@@ -92,23 +94,25 @@ export function workspaceNavigation(modules: ModuleInfo[], savedOrder?: readonly
   ];
   return orderNavigationEntries(entries, savedOrder);
 }
-export function moduleSettings(modules: ModuleInfo[]) {
-  return modules.filter(module => module.status === 'ready' && module.manifest).flatMap(module => {
+export function moduleSettings(modules: ModuleInfo[], visited?: ReadonlySet<string>) {
+  return modules.flatMap(module => {
     const adapter = module.source === 'builtin' ? adapters[module.id] : undefined;
     return (module.manifest?.contributions?.settings ?? []).flatMap(item => {
-      const Component = item.renderer ? adapter?.settings[item.renderer] : typeof ('entry' in item ? item.entry : undefined) === 'string' ? externalView(module.id, item.id) : undefined;
-      return Component ? [{ ...item, moduleId: module.id, categoryId: module.source === 'builtin' ? item.id : `${module.id}:${item.id}`, Component }] : [];
+      const categoryId = module.source === 'builtin' ? item.id : `${module.id}:${item.id}`;
+      if (module.status !== 'ready' && !(module.status === 'invalid' && item.lifecycle && visited?.has(categoryId))) return [];
+      const Component = item.renderer ? adapter?.settings[item.renderer] : typeof ('entry' in item ? item.entry : undefined) === 'string' ? externalView(module.id, item.id, item.lifecycle) : undefined;
+      return Component ? [{ ...item, moduleId: module.id, categoryId, Component }] : [];
     });
   }).sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
 }
 
 // Keep the component type stable across language changes so the iframe retains its form and focus.
 const externalViews = new Map<string, ComponentType<{ title?: string }>>();
-function externalView(moduleId: string, viewId: string): ComponentType<{ title?: string }> {
-  const key = `${moduleId}:${viewId}`;
+function externalView(moduleId: string, viewId: string, lifecycle?: true): ComponentType<{ title?: string }> {
+  const key = `${moduleId}:${viewId}:${!!lifecycle}`;
   let Component = externalViews.get(key);
   if (!Component) {
-    Component = ({ title }) => <ModuleViewHost moduleId={moduleId} viewId={viewId} title={title ?? viewId} />;
+    Component = ({ title }) => <ModuleViewHost moduleId={moduleId} viewId={viewId} lifecycle={lifecycle} title={title ?? viewId} />;
     externalViews.set(key, Component);
   }
   return Component;

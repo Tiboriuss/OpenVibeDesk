@@ -2,6 +2,10 @@ import type { UiLocale } from '../shared/locale';
 
 const de = {
   moduleViewUnavailable: 'Diese Modulansicht ist nicht verfügbar. Bitte den Modulstatus prüfen.',
+  save: 'Speichern',
+  saveModuleEdits: (title: string) => `Änderungen in „${title}“ speichern?`,
+  moduleEditUnconfirmed: (title: string) => `Die Speicherung in „${title}“ wurde nicht bestätigt. Die Ansicht bleibt geöffnet.`,
+  moduleEditBeforeChange: (title: string) => `In „${title}“ gibt es ungespeicherte Eingaben. Speichere sie oder verwirf sie beim Schließen der Ansicht.`,
   assistantPinUnsupported: 'Das Anheften des Assistentenfensters wird auf diesem Desktop nicht unterstützt.',
   draft: 'Entwurf', files: 'Dateien', settings: 'Einstellungen',
   workspaceOpenFailed: 'Arbeitsbereich konnte nicht geöffnet werden',
@@ -46,6 +50,10 @@ const de = {
 
 const en: typeof de = {
   moduleViewUnavailable: 'The module view is unavailable. Check the module status in Settings.',
+  save: 'Save',
+  saveModuleEdits: (title: string) => `Save changes in “${title}”?`,
+  moduleEditUnconfirmed: (title: string) => `Saving in “${title}” could not be confirmed. The view is still open.`,
+  moduleEditBeforeChange: (title: string) => `“${title}” has unsaved edits. Save them or close the view and discard them.`,
   assistantPinUnsupported: 'Keeping the Assistant on top is unavailable on this desktop.',
   draft: 'Draft', files: 'Files', settings: 'Settings',
   workspaceOpenFailed: 'Could not open the workspace',

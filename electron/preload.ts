@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { ModuleViewCloseAction, ModuleViewCloseStatus } from '../shared/modules';
 import type { AppUpdateStatus } from '../shared/app-updates';
 import type { WorkspaceApi } from '../shared/model';
 import type { WorkspaceSaveStatus } from '../shared/workspace-save';
@@ -6,6 +7,21 @@ import type { WorkspaceSaveStatus } from '../shared/workspace-save';
 let prepareMcpServer: ((request: import('../shared/mcp').McpPrepareRequest) => void) | undefined;
 const pendingMcpPreparations: import('../shared/mcp').McpPrepareRequest[] = [];
 ipcRenderer.on('mcp:prepare-server', (_event, request: import('../shared/mcp').McpPrepareRequest) => { if (prepareMcpServer) prepareMcpServer(request); else { pendingMcpPreparations.push(request); if (pendingMcpPreparations.length > 20) pendingMcpPreparations.shift(); } });
+interface ModuleCloseHandler {
+  prepare(action: ModuleViewCloseAction): Promise<ModuleViewCloseStatus>;
+  release(): void;
+}
+const moduleCloseHandlers = new Map<string, ModuleCloseHandler>();
+ipcRenderer.on('modules:view:prepare-close', async (_event, { moduleId, viewId, action, requestId }) => {
+  const handler = moduleCloseHandlers.get(`${moduleId}:${viewId}`);
+  let status: ModuleViewCloseStatus = 'unmounted';
+  try { if (handler) status = await handler.prepare(action); }
+  catch { status = 'failed'; }
+  ipcRenderer.send('modules:view:close-result', { requestId, status });
+});
+ipcRenderer.on('modules:view:release-close', (_event, { moduleId, viewId }) => {
+  moduleCloseHandlers.get(`${moduleId}:${viewId}`)?.release();
+});
 let prepareChatClose: (() => Promise<boolean>) | undefined;
 ipcRenderer.on('chat:composer:prepare-close', (_event, token: string) => {
   void Promise.resolve().then(() => prepareChatClose?.() ?? true).then(
@@ -127,6 +143,17 @@ const api: WorkspaceApi = {
   onModuleAttentionChanged: callback => { const listener = (_event: Electron.IpcRendererEvent, notices: import('../shared/module-attention').ModuleAttention[]) => callback(notices); ipcRenderer.on('modules:attention-changed', listener); return () => ipcRenderer.removeListener('modules:attention-changed', listener); },
   onModulesChanged: callback => { const listener = () => callback(); ipcRenderer.on('modules:changed', listener); return () => ipcRenderer.removeListener('modules:changed', listener); },
   setModuleEnabled: (id, enabled) => ipcRenderer.invoke('modules:set-enabled', id, enabled),
+  onModuleViewClose: (moduleId, viewId, prepare, release) => {
+    const key = `${moduleId}:${viewId}`;
+    const handler = { prepare, release };
+    moduleCloseHandlers.set(key, handler);
+    ipcRenderer.send('modules:view:mounted', { moduleId, viewId, mounted: true });
+    return () => {
+      if (moduleCloseHandlers.get(key) !== handler) return;
+      moduleCloseHandlers.delete(key);
+      ipcRenderer.send('modules:view:mounted', { moduleId, viewId, mounted: false });
+    };
+  },
   readModuleView: (moduleId, viewId) => ipcRenderer.invoke('modules:read-view', moduleId, viewId),
   invokeModuleTool: (moduleId, tool, args) => ipcRenderer.invoke('modules:invoke', moduleId, tool, args),
   openModuleView: (moduleId, viewId) => ipcRenderer.invoke('modules:open-view', moduleId, viewId),

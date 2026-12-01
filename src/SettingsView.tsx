@@ -74,7 +74,7 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
   const [eventStatusError, setEventStatusError] = useState(false);
   const eventRequest = useRef(0);
   const [visitedModuleSettings, setVisitedModuleSettings] = useState<Set<string>>(() => new Set());
-  const contributedSettings = moduleSettings(moduleState.modules);
+  const contributedSettings = moduleSettings(moduleState.modules, visitedModuleSettings);
   const categories: SettingsCategory[] = [...coreCategories, ...contributedSettings.map(item => ({ id: item.categoryId, title: item.title, description: item.description ?? '', icon: item.icon, order: item.order }))].sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
   const entries: SettingsEntry[] = [...settingsEntries, ...contributedSettings.map(item => ({ id: `${item.moduleId}.${item.id}`, category: item.categoryId, title: item.title, description: item.description ?? '', keywords: (item.keywords ?? []).join(' '), apply: 'save' as const }))];
   const categoryIds = useRef(new Set<string>());

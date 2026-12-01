@@ -81,6 +81,8 @@ Open module windows from the OVD-Bar. Its **…** menu provides common size, ori
 
 The Assistant can make the same changes, for example “Make the OVD-Bar horizontal at the bottom” or “Move Files before Mail.” Position and preferences survive restart. See the [OVD-Bar guide](ovd-bar.md) for keyboard use and display behavior.
 
+In module editors that support unsaved changes, closing the window waits for a save already in progress. If edits remain, choose **Save**, **Cancel** to keep editing, or **Discard changes**. The Assistant uses the same close flow. A failed save leaves the editor open with its text.
+
 To keep Chat visible while working in another window, click the pin in the Assistant title bar. Click it again to unpin. **Settings → Appearance → Keep Assistant on top** and a request such as “Keep the Assistant on top” control the same preference. The choice survives restart. Changing it while Chat is closed or minimized takes effect the next time you show Chat. Native Wayland sessions do not support this window setting.
 
 Chat initially displays the latest 100 messages; **Load earlier messages** reveals earlier messages without deleting or truncating saved history. In the Chats manager, **Cmd+F** or **Ctrl+F** focuses the search across saved conversations. **Load more chats** continues the result list. In Files, press **Enter** on a file to reach its preview actions and **Esc** in the preview to return to the list. The previous and next page buttons browse the directory while retaining the selected preview.

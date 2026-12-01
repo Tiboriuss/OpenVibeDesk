@@ -48,7 +48,7 @@ function NativePanel({ state, error, setError }: { state: RendererWorkspaceState
   const moduleState = useWorkspaceModules();
   const moduleAttention = useModuleAttention(view === 'dock');
   const updateStatus = useAppUpdateStatus(view === 'dock' || view === 'settings');
-  const contributedViews = moduleViews(moduleState.modules);
+  const contributedViews = moduleViews(moduleState.modules, view === 'module' && moduleId && moduleViewId ? { moduleId, viewId: moduleViewId } : undefined);
   const contributedView = view === 'module' ? contributedViews.find(item => item.moduleId === moduleId && item.id === moduleViewId) : contributedViews.find(item => item.moduleId === (view === 'files' ? 'ovd-files' : 'ovd-mail') && item.id === view);
   const ModuleComponent = contributedView?.Component;
   const [emailLoading, setEmailLoading] = useState(false);

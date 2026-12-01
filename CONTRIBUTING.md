@@ -96,7 +96,7 @@ Navigation contributions appear in the [OVD-Bar](docs/ovd-bar.md), whose orienta
 
 ### Host API compatibility
 
-`apiVersion: 1` identifies the manifest format. Use the optional `hostApi` field when your module requires a particular host API revision. The current development host provides revision **2**, which includes the generic `chats.attach_reference` action. For a module that requires this action, include these fields in its manifest.
+`apiVersion: 1` identifies the manifest format. Use the optional `hostApi` field when your module requires a particular host API revision. The development host provides revision **3**. Revision 2 introduced `chats.attach_reference`. Revision 3 adds the [close lifecycle for editable HTML](#protecting-unsaved-edits). A module that only needs the reference action can use the following minimum.
 
 ```json
 {
@@ -225,6 +225,21 @@ parent.postMessage({ type: 'ovd:invoke', requestId, tool, args }, '*');
 They receive `ovd:result` with the same `requestId`, `ok`, and either `result` or `error`. Check `event.source === parent` when handling replies. The host accepts only the corresponding sender window and that module's own tools. Keep in-view navigation within the same document, for example by switching panels in the DOM. The host mounts each declared view in its owning window and each settings entry in Settings. [View host](src/ModuleViewHost.tsx) · [Sample view](examples/notes-module/notes.html)
 
 To select one of the module's own declared references in chat without dragging, send `parent.postMessage({ type: 'ovd:reference', requestId, reference: { moduleId, type, id } }, '*')`. The reply uses the same `ovd:result` envelope. The host validates the sender, owning module and reference, resolves its metadata, and opens chat with the reference selected. Selection does not submit a question or execute the reference's instructions. This is the keyboard-accessible alternative to a draggable resource.
+
+### Protecting unsaved edits
+
+For an editable HTML view or Settings entry, declare `"hostApi": { "min": 3 }` in the manifest and `"lifecycle": true` on that contribution. Enable it per form. Existing modules and read-only views keep their usual close behavior.
+
+OVD temporarily blocks user input in the frame and sends `ovd:prepare-close` with a unique `requestId` and an `action`. Accept messages from `parent` only. Reply to that parent with `{ type: 'ovd:close-result', requestId, status }`. The status describes the editor after any outstanding save has settled.
+
+| Action | Module behavior |
+| --- | --- |
+| `inspect` | Await a save already in progress. Return `clean` if all edits have been persisted or the form is untouched, `dirty` if edits remain, or `failed` if the in-flight write failed. Inspecting starts no new write. |
+| `save` | Run the same save as the form's Save button, joining an existing write. Return `clean` only once the backend acknowledges persistence of all edits. Preserve the form on failure and return `failed`. |
+
+For a dirty form the host offers **Save**, **Cancel** and **Discard changes** when closing. A failed or unanswered request leaves the form open. Settings entries continue to participate when their category is hidden. Before disabling a module or replacing its package, OVD requires its open forms to be clear of unsaved changes. No draft text crosses the lifecycle bridge. The module owns persistence and any recovery after a forced process exit.
+
+Capture an edit revision when saving, and clear the submitted text only if that revision still matches. This keeps changes typed during an ordinary save in the editor. The Notes example shows how the Save button and a close request share one write. [Notes editor](examples/notes-module/notes.html) · [Practical check](examples/notes-module/README.md)
 
 ### Execution model and package limits
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { moduleReferenceInputSchema } from '../shared/references';
 import { useUiLocale } from './locale';
 import { formDetail } from './form-feedback';
+import { useModuleViewClose } from './useModuleViewClose';
 import './module-host.css';
 
 const messages = {
@@ -20,11 +21,12 @@ const messages = {
 };
 
 /** External module HTML runs in an opaque iframe; only declared module commands cross the bridge. */
-export function ModuleViewHost({ moduleId, viewId, title }: { moduleId: string; viewId: string; title: string }) {
+export function ModuleViewHost({ moduleId, viewId, title, lifecycle }: { moduleId: string; viewId: string; title: string; lifecycle?: true }) {
   const locale = useUiLocale();
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
+  const closeGuardLoaded = useModuleViewClose(frame, moduleId, viewId, ready && !!lifecycle);
   const currentLocale = useRef(locale);
   currentLocale.current = locale;
   function shareLocale() {
@@ -67,5 +69,5 @@ export function ModuleViewHost({ moduleId, viewId, title }: { moduleId: string; 
   }, [moduleId, viewId]);
   if (error) return <div className="module-host-status" role="alert">{error === 'load' ? messages[locale].loadError : formDetail(error, locale)}</div>;
   if (!ready) return <div className="module-host-status" role="status">{messages[locale].loading}</div>;
-  return <iframe className="module-view-host" ref={frame} onLoad={shareLocale} title={title} sandbox="allow-scripts" referrerPolicy="no-referrer" src={`ovd-module://view/${encodeURIComponent(moduleId)}/${encodeURIComponent(viewId)}`} />;
+  return <iframe className="module-view-host" ref={frame} onLoad={() => { shareLocale(); closeGuardLoaded.current?.(); }} title={title} sandbox="allow-scripts" referrerPolicy="no-referrer" src={`ovd-module://view/${encodeURIComponent(moduleId)}/${encodeURIComponent(viewId)}`} />;
 }

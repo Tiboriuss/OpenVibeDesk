@@ -16,8 +16,8 @@ const localId = text(100).regex(/^[a-z][a-z0-9_.-]*$/);
 const capabilityName = text(128).regex(/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/);
 const icon = z.enum(['mail', 'file', 'folder', 'chat', 'settings', 'calendar', 'grid']);
 const relativeEntry = text(240).refine(value => !path.isAbsolute(value) && !path.win32.isAbsolute(value) && !value.includes('\\') && value.split('/').every(part => part && part !== '.' && part !== '..'), 'Entry muss ein relativer Modulpfad sein.');
-const view = z.object({ id: localId, title: text(120), renderer: localId.optional(), entry: relativeEntry.optional(), icon: icon.optional(), order: z.number().int().min(-1000).max(1000).optional() }).strict().refine(value => Number(!!value.renderer) + Number(!!value.entry) === 1, 'Genau renderer oder entry angeben.');
-const settings = z.object({ id: localId, title: text(120), description: text(400).optional(), keywords: z.array(text(40)).max(30).optional(), renderer: localId.optional(), entry: relativeEntry.optional(), icon: icon.optional(), order: z.number().int().min(-1000).max(1000).optional() }).strict().refine(value => Number(!!value.renderer) + Number(!!value.entry) === 1, 'Genau renderer oder entry angeben.');
+const view = z.object({ id: localId, title: text(120), renderer: localId.optional(), entry: relativeEntry.optional(), lifecycle: z.literal(true).optional(), icon: icon.optional(), order: z.number().int().min(-1000).max(1000).optional() }).strict().refine(value => Number(!!value.renderer) + Number(!!value.entry) === 1, 'Genau renderer oder entry angeben.');
+const settings = z.object({ id: localId, title: text(120), description: text(400).optional(), keywords: z.array(text(40)).max(30).optional(), renderer: localId.optional(), entry: relativeEntry.optional(), lifecycle: z.literal(true).optional(), icon: icon.optional(), order: z.number().int().min(-1000).max(1000).optional() }).strict().refine(value => Number(!!value.renderer) + Number(!!value.entry) === 1, 'Genau renderer oder entry angeben.');
 
 /** Basic schemas only: tool definitions never resolve remote references or execute code. */
 function safeToolSchema(value: unknown): value is Record<string, unknown> {
@@ -117,6 +117,9 @@ async function resolveModuleFile(directory: string, entry: string): Promise<stri
   return resolved;
 }
 function validateContributions(manifest: ModuleManifest): void {
+  if ([...manifest.contributions.views, ...manifest.contributions.settings].some(item => item.lifecycle && !item.entry)) {
+    throw new Error('Nur HTML-Moduleinträge unterstützen den Schließschutz.');
+  }
   const sets = [manifest.capabilities, (manifest.tools ?? []).map(item => item.name), manifest.contributions.views.map(item => item.id), manifest.contributions.navigation.map(item => item.id), manifest.contributions.settings.map(item => item.id), (manifest.contributions.referenceTypes ?? []).map(item => item.id)];
   if (sets.some(values => new Set(values).size !== values.length)) throw new Error('Das Modul enthält doppelte IDs oder Funktionen.');
   const views = new Set(manifest.contributions.views.map(item => item.id));

@@ -12,6 +12,7 @@ const englishReasons: Record<string, string> = {
   'module.json enthält ungültiges JSON.': 'module.json contains invalid JSON.',
   'Das Modulmanifest entspricht nicht dem OVD-Modulvertrag.': 'The manifest does not match the OVD module contract.',
   'Das Modul konnte nicht geladen werden.': 'Could not load the module.',
+  'Nur HTML-Moduleinträge unterstützen den Schließschutz.': 'Only HTML module entries support the close lifecycle.',
   'hostApi benötigt eine positive ganzzahlige Untergrenze min und optional eine Obergrenze max ab min.': 'hostApi requires a positive integer min and an optional integer max greater than or equal to min.'
 };
 

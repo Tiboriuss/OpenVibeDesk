@@ -45,6 +45,9 @@ export interface MailViewFilter { query?: string; unreadOnly?: boolean; attachme
 export interface MailNavigationTarget { accountId: string; folder: string; messageId?: string; refresh?: boolean; }
 export interface MailViewContext { accountId: string; folder: string; messageId?: string; }
 export interface WorkspaceApi {
+  onModuleViewClose(moduleId: string, viewId: string,
+    prepare: (action: import('./modules').ModuleViewCloseAction) => Promise<import('./modules').ModuleViewCloseStatus>,
+    release: () => void): () => void;
   setAssistantPinned(pinned: boolean): Promise<void>;
   getAppUpdateStatus(): Promise<AppUpdateStatus>;
   checkAppUpdates(): Promise<AppUpdateStatus>;

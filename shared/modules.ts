@@ -7,9 +7,9 @@ export interface ModuleToolDescriptor { name: string; description: string; param
 export interface ModuleToolQuery { moduleId: string; query?: string; offset?: number; limit?: number; }
 export interface ModuleToolListing { moduleId: string; tools: ModuleToolDescriptor[]; hasMore: boolean; nextOffset?: number; }
 export type ModuleIcon = 'mail' | 'file' | 'folder' | 'chat' | 'settings' | 'calendar' | 'grid';
-export interface ModuleViewContribution { id: string; title: string; renderer?: string; entry?: string; icon?: ModuleIcon; order?: number; }
+export interface ModuleViewContribution { id: string; title: string; renderer?: string; entry?: string; lifecycle?: true; icon?: ModuleIcon; order?: number; }
 export interface ModuleNavigationContribution { id: string; title: string; view: string; icon?: ModuleIcon; order?: number; }
-export interface ModuleSettingsContribution { id: string; title: string; description?: string; keywords?: string[]; renderer?: string; entry?: string; icon?: ModuleIcon; order?: number; }
+export interface ModuleSettingsContribution { id: string; title: string; description?: string; keywords?: string[]; renderer?: string; entry?: string; lifecycle?: true; icon?: ModuleIcon; order?: number; }
 export interface ModuleReferenceContribution { id: string; title: string; snapshotTool?: string; usage?: 'context' | 'instructions'; }
 /** The declared function retrieves context only; it must never learn or mutate data. */
 export interface ModuleMemoryContribution { retrieveTool: string; }
@@ -26,7 +26,9 @@ export interface ModuleLocaleCatalog {
   tools?: Record<string, { label?: string; description?: string; keywords?: string[] }>;
 }
 /** Additive host contract revision, independent of the manifest format and app release. */
-export const MODULE_HOST_API_VERSION = 2;
+export const MODULE_HOST_API_VERSION = 3;
+export type ModuleViewCloseAction = 'inspect' | 'save';
+export type ModuleViewCloseStatus = 'clean' | 'dirty' | 'failed' | 'unmounted';
 export interface ModuleHostApiRange { min: number; max?: number; }
 export interface ModuleManifest {
   apiVersion: 1;

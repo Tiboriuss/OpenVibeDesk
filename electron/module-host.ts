@@ -30,12 +30,13 @@ type HostOptions = {
   capabilities: WorkspaceCapabilityRegistry;
   activateBuiltin(id: string): Promise<void>;
   beforeDisable(id: string): Promise<void>;
+  protectViews?(id: string, signal?: AbortSignal): Promise<() => void>;
   afterDisable(id: string): void | Promise<void>;
   changed(): void;
   attentionChanged?(): void;
   packageCommitted?(moduleId: string, fingerprint: string): boolean | Promise<boolean>;
   openView(moduleId: string, viewId: string): Promise<void>;
-  controlView(moduleId: string, viewId: string, action: 'minimize' | 'toggleMaximize' | 'close'): unknown;
+  controlView(moduleId: string, viewId: string, action: 'minimize' | 'toggleMaximize' | 'close', signal: AbortSignal): unknown;
   openSettings(category: string): Promise<void>;
   confirm(context: CapabilityContext, message: string, detail: string, options?: { alwaysAsk?: boolean }): Promise<boolean>;
 };
@@ -715,7 +716,7 @@ export class ModuleHost {
       if (binding.kind === 'window') {
         const parsed = z.object({ action: z.enum(['minimize', 'toggleMaximize', 'close']) }).strict().parse(args);
         await this.beforeOperationDispatch(context);
-        return this.options.controlView(id, binding.action.slice(7), parsed.action);
+        return await this.options.controlView(id, binding.action.slice(7), parsed.action, context.signal);
       }
       if (binding.kind === 'view' || binding.kind === 'settings') {
         if (Object.keys(args).length) throw new Error('Diese Funktion benötigt keine Argumente.');
@@ -768,8 +769,12 @@ export class ModuleHost {
     // prepareOperation through the host. A rejected dialog never marks dispatch.
     if (!enabled) await this.options.beforeDisable(id);
     assertUnchanged();
-    await this.beforeOperationDispatch(context);
-    assertUnchanged();
+    const releaseViews = enabled ? undefined : await this.options.protectViews?.(id, context.signal);
+    try {
+      assertUnchanged();
+      await this.beforeOperationDispatch(context);
+      assertUnchanged();
+    } catch (error) { releaseViews?.(); throw error; }
     this.changing = true;
     try {
       if (!enabled) {
@@ -798,7 +803,7 @@ export class ModuleHost {
       }
       this.options.changed();
       return true;
-    } finally { this.changing = false; this.notifyEventsChanged(); }
+    } finally { releaseViews?.(); this.changing = false; this.notifyEventsChanged(); }
   }
   /** Install metadata only. New or changed code still needs the ordinary explicit fingerprint approval. */
   async installPackage(input: ModulePackageInstall, signal?: AbortSignal): Promise<ModuleInfo> {
@@ -810,6 +815,7 @@ export class ModuleHost {
     const id = input.moduleId, previous = this.registry.getRuntimeRecord(id), previousConfig = this.config;
     const target = path.join(this.options.userRoot, id), backup = path.join(this.options.userRoot, `.ovd-package-backup-${randomUUID()}`);
     const journal = path.join(this.options.userRoot, '.ovd-package-transaction.json');
+    let releaseViews: (() => void) | undefined;
     let retired = false, backedUp = false, placed = false, configurationChanged = false, journalWritten = false;
     try {
       signal?.throwIfAborted();
@@ -828,6 +834,7 @@ export class ModuleHost {
       signal?.throwIfAborted();
       if (previous && previous.module.status !== 'incompatible') {
         await this.options.beforeDisable(id);
+        releaseViews = await this.options.protectViews?.(id, signal);
         signal?.throwIfAborted();
         this.registry.fail(id, 'Das Modul wird aktualisiert.'); retired = true;
         this.activation.delete(id); this.bindings.delete(id); await this.runtimes.stopAndWait(id);
@@ -870,7 +877,7 @@ export class ModuleHost {
       if (retired) this.options.changed();
       if (rollbackFailed) throw new Error('Die Installation wurde abgebrochen; die Wiederherstellung muss beim nächsten OVD-Start abgeschlossen werden. Bitte OVD neu starten.');
       throw error;
-    } finally { this.changing = false; this.notifyEventsChanged(); }
+    } finally { releaseViews?.(); this.changing = false; this.notifyEventsChanged(); }
   }
   private async recoverPackageSwap(): Promise<void> {
     const file = path.join(this.options.userRoot, '.ovd-package-transaction.json');

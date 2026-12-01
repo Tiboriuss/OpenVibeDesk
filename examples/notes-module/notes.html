@@ -14,7 +14,7 @@
 <body>
 <main>
 <header><div><h1 data-en="Notes">Notizen</h1><p data-en="Save your thoughts and find them later.">Gedanken festhalten und später wiederfinden.</p></div><button id="refresh" type="button" data-en="Refresh">Aktualisieren</button></header>
-<section class="note-editor" aria-label="Neue Notiz"><label for="note" data-en="New note">Neue Notiz</label><textarea id="note" maxlength="2000" required placeholder="Was möchtest du dir merken?"></textarea><div><small id="length">0 / 2000 Zeichen</small><button id="save" type="button" data-en="Save note">Notiz speichern</button></div></section>
+<section class="note-editor" aria-label="Neue Notiz"><label for="note" data-en="New note">Neue Notiz</label><textarea id="note" maxlength="2000" required placeholder="Was möchtest du dir merken?"></textarea><div><small id="length">0 / 2000 Zeichen</small><button id="save" type="button" data-en="Save note" disabled>Notiz speichern</button></div></section>
 <div class="search"><input id="search" type="search" maxlength="120" aria-label="Notizen durchsuchen" placeholder="Notizen durchsuchen …"><span id="count"></span></div>
 <div class="feedback" id="feedback" role="status" aria-live="polite"></div>
 <ul id="notes" aria-label="Gespeicherte Notizen"></ul>
@@ -46,6 +46,7 @@ const list = document.getElementById('notes'), count = document.getElementById('
 const feedback = document.getElementById('feedback'), empty = document.getElementById('empty');
 const more = document.getElementById('more'), save = document.getElementById('save');
 let nextOffset, version = 0, searchTimer, total, locale = 'de';
+let editRevision = 0, saving;
 const labels = [...document.querySelectorAll('[data-en]')].map(element => ({ element, de: element.textContent, en: element.dataset.en }));
 function t(de, en) { return locale === 'en' ? en : de; }
 function labelAttach(button) { button.textContent = t('An Chat anhängen', 'Attach to chat'); }
@@ -53,6 +54,7 @@ function formatDate(date) { date.textContent = new Date(date.dateTime).toLocaleS
 function updateSummary() {
   if (total !== undefined) count.textContent = new Intl.NumberFormat(locale).format(total) + ' ' + (total === 1 ? t('Notiz', 'note') : t('Notizen', 'notes'));
   empty.textContent = search.value.trim() ? t('Keine passende Notiz gefunden.', 'No matching notes.') : t('Noch keine Notizen vorhanden.', 'No notes yet.');
+  save.disabled = !!saving || !field.value.trim();
   document.getElementById('length').textContent = field.value.length + t(' / 2000 Zeichen', ' / 2000 characters');
 }
 addEventListener('message', event => {
@@ -102,17 +104,41 @@ async function load(appendPage = false) {
   } catch (error) { if (requestVersion === version) message(error.message, true); }
   finally { if (requestVersion === version) more.disabled = false; }
 }
-field.addEventListener('input', updateSummary);
-save.addEventListener('click', async () => {
+function draftStatus() { return field.value.trim() ? 'dirty' : 'clean'; }
+
+function saveDraft() {
+  if (saving) return saving;
   const text = field.value.trim();
-  if (!text || save.disabled) return;
-  save.disabled = true; field.disabled = true; message(t('Notiz wird gespeichert …', 'Saving note…'));
-  try {
-    await requestHost({ type: 'ovd:invoke', tool: 'sample-notes.add', args: { text } });
-    field.value = ''; updateSummary();
-    clearTimeout(searchTimer); search.value = ''; await load();
-  } catch (error) { message(error.message, true); }
-  finally { save.disabled = false; field.disabled = false; field.focus(); }
+  if (!text) return Promise.resolve('clean');
+  const submittedRevision = editRevision;
+  save.disabled = true;
+  message(t('Notiz wird gespeichert …', 'Saving note…'));
+  saving = requestHost({ type: 'ovd:invoke', tool: 'sample-notes.add', args: { text } }).then(() => {
+    // Typing after Save belongs to the current editor, even if the write finishes later.
+    if (editRevision === submittedRevision) field.value = '';
+    clearTimeout(searchTimer);
+    search.value = '';
+    void load();
+    return draftStatus();
+  }).catch(error => {
+    message(error.message, true);
+    return 'failed';
+  }).finally(() => {
+    saving = undefined;
+    updateSummary();
+  });
+  return saving;
+}
+
+field.addEventListener('input', () => { editRevision++; updateSummary(); });
+save.addEventListener('click', () => { void saveDraft(); });
+addEventListener('message', async event => {
+  const request = event.data;
+  if (event.source !== parent || request?.type !== 'ovd:prepare-close' ||
+      typeof request.requestId !== 'string' || !request.requestId || request.requestId.length > 100 ||
+      !['inspect', 'save'].includes(request.action)) return;
+  const status = request.action === 'save' ? await saveDraft() : await (saving ?? draftStatus());
+  parent.postMessage({ type: 'ovd:close-result', requestId: request.requestId, status }, '*');
 });
 search.addEventListener('input', () => { clearTimeout(searchTimer); version++; searchTimer = setTimeout(() => { void load(); }, 180); });
 document.getElementById('refresh').addEventListener('click', () => { void load(); });

@@ -2,7 +2,7 @@
 
 [Documentation](../../docs/README.md) · [Building modules](../../CONTRIBUTING.md#building-modules) · [Repository distribution](../../docs/module-repositories.md) · [Architecture](../../docs/architecture.md)
 
-This example declares host API revision 2 for the shared Chat attachment action. Use the current OVD development checkout to try it. It is not one of OVD's automatically loaded built-in modules.
+This example is an optional module. It requires host API revision 3 for its editable window and uses the shared Chat attachment action. Use the current OVD development checkout to try it.
 
 ## Try it
 
@@ -21,6 +21,10 @@ Both copies use the ID `sample-notes`. Use one installation method per profile: 
 
 Use the local example from this checkout for this workflow. Save a note such as “Workshop lift inspection” in Notes and select **Attach to chat** beside it. The draft shows the note's first line as a reference chip. To try the Assistant route independently, remove the chip and send “Find my workshop lift inspection note and attach it to my next message.” The same note appears in the composer. Leave that draft unsent and restart OVD. Opening the conversation restores the chip and any draft text.
 
+### Close Notes during a save
+
+Enter a note, select **Save note**, then close Notes. The host waits for the pending write. Reopen Notes after restarting OVD to see the saved note. If storage reports an error, the window stays open and the editor keeps its text. If you type something new while the original save is running, those edits stay in the editor and are included in the next close decision. Closing with unsaved edits lets you return to the editor, save, or discard them.
+
 ## How it works
 
 [`module.json`](module.json) contains metadata, contributions and tool schemas only. After approval and activation, the host loads [`backend.cjs`](backend.cjs) in a separate process and calls `activate({ moduleId, dataDirectory })`. The result supplies named handlers in `tools`; each receives `(args, { signal })`.
@@ -28,6 +32,8 @@ Use the local example from this checkout for this workflow. Save a note such as 
 The backend validates inputs, honors cancellation, limits listed note data to 24 KiB per page, and writes updates atomically to `notes.json` in the host-provided data directory. It stores at most 500 notes of up to 2,000 characters each. Listing uses `query`, `offset` and `limit` (default 20, maximum 50), with `hasMore` and `nextOffset` for continuation.
 
 [`notes.html`](notes.html) and [`settings.html`](settings.html) run in separate isolated iframes. Their HTML, CSS and JavaScript are self-contained. The UI calls tools with `parent.postMessage({ type: 'ovd:invoke', requestId, tool, args }, '*')` and receives `ovd:result` with the matching `requestId`, `ok`, and either `result` or `error`. Both sides check the sender window. Module views have no direct access to the workspace API.
+
+The Notes view declares `lifecycle: true`. When its iframe receives `ovd:prepare-close`, it waits for an in-progress save. A save requested by the host calls the same function as the Save button. Both paths use the same pending promise. The view replies with `ovd:close-result` after the module has acknowledged the write, or reports unsaved edits or failure. Refreshing the list is independent of saving. The read-only Settings view needs no close handler.
 
 The list and add tools return a `reference` with each note. Its fields are `moduleId: "sample-notes"`, `type: "note"` and the stored note ID. The window passes this object through the `ovd:reference` bridge. The Assistant passes the same object to the host's `chats.attach_reference` tool. OVD asks the module's declared `sample-notes.reference` function for the note. This read returns the full plain text, its content revision and the title used for the chip. Existing notes keep their original IDs. [Resource references](../../CONTRIBUTING.md#resource-references)
 

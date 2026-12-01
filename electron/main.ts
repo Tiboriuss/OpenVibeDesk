@@ -44,6 +44,7 @@ import { getNavigationEntries, mergeNavigationOrder, migrateNavigationOrder, ord
 import { MAX_MODULE_REFERENCES, moduleReferenceInputSchema, moduleReferenceSchema, moduleReferenceSummarySchema, type ModuleReference, type ModuleReferenceInput, type ModuleReferenceSummary } from '../shared/references';
 import { characterEnd, readChatHistory } from './chat-history';
 import { ModuleHost } from './module-host';
+import { ModuleViewCloseGuard } from './module-view-close';
 import { moduleStatusReason } from '../shared/module-status-copy';
 import { ModuleRepositoryService, normalizeRepositoryUrl } from './module-repositories';
 import { moduleRepositoryInputSchema, repositoryInstallInputSchema } from '../shared/module-repositories';
@@ -90,6 +91,9 @@ const loadingPanels = new WeakMap<BrowserWindow, Promise<void>>();
 const confirmedDraftCloses = new WeakSet<BrowserWindow>();
 const confirmedChatCloses = new WeakSet<BrowserWindow>();
 const panelModules: Partial<Record<WindowKind, string>> = { mail: 'ovd-mail', draft: 'ovd-mail', files: 'ovd-files' };
+const moduleEdits = new ModuleViewCloseGuard(uiLocale);
+const closingEditWindows = new WeakMap<BrowserWindow, Promise<{ action: 'close'; closed: boolean; cancelled?: true }>>();
+const confirmedEditCloses = new WeakSet<BrowserWindow>();
 const moduleWindows = new Map<string, { moduleId: string; viewId: string; window: BrowserWindow }>();
 let moduleHost: ModuleHost | undefined;
 let moduleRepositories: ModuleRepositoryService | undefined;
@@ -412,12 +416,11 @@ function moduleDocument(url: string) {
   const match = /^ovd-module:\/\/view\/([a-z][a-z0-9.-]{0,79})\/([a-z][a-z0-9_.-]{0,99})$/.exec(url);
   return match ? { moduleId: match[1], viewId: match[2] } : undefined;
 }
-function canLoadModuleDocument(contents: Electron.WebContents, moduleId: string, viewId: string): boolean {
-  if (!moduleHost?.isReady(moduleId)) return false;
-  if (panels.get('settings')?.webContents === contents) {
-    return !!moduleHost.registry.getModule(moduleId)?.manifest?.contributions.settings.some(item => item.id === viewId && item.entry);
-  }
-  return moduleWindows.get(`${moduleId}:${viewId}`)?.window.webContents === contents;
+function allowedModuleDocument(win: BrowserWindow | null, moduleId: string, viewId: string) {
+  if (!win || !moduleEdits.acceptingDocument(win, moduleId, viewId) || !moduleHost?.isReady(moduleId)) return;
+  const manifest = moduleHost.getModule(moduleId)?.manifest;
+  if (panels.get('settings') === win) return manifest?.contributions.settings.find(item => item.id === viewId && item.entry);
+  if (moduleWindows.get(`${moduleId}:${viewId}`)?.window === win) return manifest?.contributions.views.find(item => item.id === viewId && item.entry);
 }
 function setupWindow(win: BrowserWindow): void {
   win.on('page-title-updated', event => event.preventDefault());
@@ -430,7 +433,14 @@ function setupWindow(win: BrowserWindow): void {
     if (!event.isMainFrame && event.frame?.parent === host && event.initiator === host) {
       if (win === panels.get('mail') && event.url === 'about:srcdoc') return;
       const document = moduleDocument(event.url);
-      if (document && canLoadModuleDocument(win.webContents, document.moduleId, document.viewId)) return;
+      if (document) {
+        const view = allowedModuleDocument(win, document.moduleId, document.viewId);
+        if (view) {
+          // Register before the document can receive input, even if the renderer's mount IPC is still queued.
+          if (view.lifecycle) moduleEdits.mount({ window: win, ...document, title: view.title });
+          return;
+        }
+      }
     }
     event.preventDefault();
   });
@@ -441,6 +451,9 @@ function panelTitle(kind: WindowKind): string {
   return contributed?.title ?? { mail: 'Mail', chat: 'Assistant', draft: native().draft, files: native().files, settings: native().settings, sessions: 'Chats' }[kind];
 }
 
+function hasDirtyHostSettings(): boolean {
+  return repositorySettingsStatus === 'dirty' || speechSettingsStatus === 'dirty' || aiSettingsStatus === 'dirty' || agentSettingsStatus === 'dirty' || mcpSettingsStatus === 'dirty' || mailModule?.getSettingsStatus() === 'dirty';
+}
 function confirmSettingsClose(force = false): boolean {
   if (!force && !moduleRepositories?.list().busy && repositorySettingsStatus === 'clean' && speechSettingsStatus === 'clean' && aiSettingsStatus === 'clean' && agentSettingsStatus === 'clean' && mcpSettingsStatus === 'clean' && (mailModule?.getSettingsStatus() ?? 'clean') === 'clean') return true;
   const owner = panels.get('settings');
@@ -496,8 +509,10 @@ async function openPanel(kind: WindowKind): Promise<void> {
     const bounds = win.getBounds();
     commit({ ...currentState, windows: currentState.windows.map(w => w.kind === kind ? { ...w, ...bounds } : w) });
   };
+  if (kind === 'settings') bindModuleEditClose(win);
   let closing = false;
   win.on('close', event => {
+    if (kind === 'settings' && (event.defaultPrevented || confirmedEditCloses.has(win))) return;
     if (quitting) { if (!readyToQuit) event.preventDefault(); return; }
     const pendingChat = kind === 'chat' && !confirmedChatCloses.delete(win);
     const pendingDraft = kind === 'draft' && !confirmedDraftCloses.has(win);
@@ -746,12 +761,13 @@ async function confirmQuit(context: OperationContext) {
     return { cancelled: true };
 }
 const selectedLocalFiles = new Set<string>();
-async function controlPanel(kind: WindowKind, action: 'minimize' | 'toggleMaximize' | 'close') {
+async function controlPanel(kind: WindowKind, action: 'minimize' | 'toggleMaximize' | 'close', signal?: AbortSignal) {
   const win = panels.get(kind);
   if (!win || win.isDestroyed()) throw new Error('Dieses Fenster ist nicht geöffnet.');
   if (action === 'minimize') win.minimize();
   else if (action === 'toggleMaximize') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); }
   else {
+    if (kind === 'settings' && moduleEdits.participates(win)) return { kind, ...await closeEditingWindow(win, signal) };
     if (kind === 'chat' && !await prepareChatClose(win)) throw new Error(chatText().composerUnsaved);
     if (kind === 'draft') await mailModule?.flushDrafts();
     await checkpoints.flush();
@@ -856,7 +872,7 @@ function registerWorkspaceCapabilities(): void {
     return [...workspaceWindows, ...[...moduleWindows.values()].map(({ moduleId, viewId, window }) => ({ moduleId, viewId, open: true, minimized: window.isMinimized() }))];
   });
   workspaceCapabilities.register('windows.open', async ({ kind }) => { await dispatchAction({ type: 'open_window', kind }); return { kind, opened: true }; });
-  workspaceCapabilities.register('windows.control', ({ kind, action }) => controlPanel(kind, action));
+  workspaceCapabilities.register('windows.control', ({ kind, action }, context) => controlPanel(kind, action, context.signal));
   workspaceCapabilities.register('bar.get', () => { if (!ovdBar) throw new Error('Die OVD-Bar ist noch nicht bereit.'); return ovdBar.status(); });
   workspaceCapabilities.register('bar.move', async (args, context) => { if (!ovdBar) throw new Error('Die OVD-Bar ist noch nicht bereit.'); await context.validateOperation?.(); context.signal.throwIfAborted(); return ovdBar.move(args, context.signal); });
   workspaceCapabilities.register('chats.list', ({ query, offset, limit, revision }) => { const page = listChatSessions(currentState, query, offset, limit ?? 20, revision, uiLocale()); return { ...page, sessions: page.sessions.map(({ id, title, updatedAt, messageCount }) => ({ id, title, updatedAt, messageCount })) }; });
@@ -1439,9 +1455,56 @@ async function initializeMcpModule(): Promise<void> {
   mcpModule = module;
 }
 
-function controlNativeWindow(win: BrowserWindow, action: 'minimize' | 'toggleMaximize' | 'close') {
+function bindModuleEditClose(win: BrowserWindow): void {
+  win.on('close', event => {
+    if (readyToQuit || confirmedEditCloses.has(win) || !moduleEdits.participates(win)) return;
+    event.preventDefault();
+    if (quitting || closingEditWindows.has(win)) return;
+    void closeEditingWindow(win).catch(error => dialog.showErrorBox(native().staysOpen, error.message));
+  });
+  win.once('closed', () => moduleEdits.forget(win));
+}
+function closeEditingWindow(win: BrowserWindow, signal?: AbortSignal) {
+  const pending = closingEditWindows.get(win);
+  if (pending) return pending;
+  const close = async () => {
+    const cancelled = { action: 'close' as const, closed: false, cancelled: true as const };
+    const release = await moduleEdits.prepare({ window: win }, true, signal);
+    if (!release) return cancelled;
+    try {
+      signal?.throwIfAborted();
+      if (win === panels.get('settings')) {
+        await checkpoints.flush();
+        signal?.throwIfAborted();
+        if (!confirmSettingsClose()) return cancelled;
+        // The native renderer's last beforeunload check still covers newly edited host settings.
+        allowSettingsUnload = hasDirtyHostSettings();
+        confirmedEditCloses.add(win);
+        const closed = await new Promise<boolean>(resolve => {
+          const finish = (result: boolean) => { win.off('closed', onClosed); if (!win.isDestroyed()) win.webContents.off('will-prevent-unload', onUnload); resolve(result); };
+          const onClosed = () => finish(true);
+          const onUnload = (event: Electron.Event) => { if (!event.defaultPrevented) finish(false); };
+          win.once('closed', onClosed);
+          win.webContents.on('will-prevent-unload', onUnload);
+          win.close();
+        });
+        if (!closed) return cancelled;
+      } else {
+        // The opted-in document has acknowledged its edits. No further input can arrive in the frozen frame.
+        win.destroy();
+      }
+      return { action: 'close' as const, closed: true };
+    } finally { confirmedEditCloses.delete(win); release(); }
+  };
+  const task = close().finally(() => closingEditWindows.delete(win));
+  closingEditWindows.set(win, task);
+  return task;
+}
+
+function controlNativeWindow(win: BrowserWindow, action: 'minimize' | 'toggleMaximize' | 'close', signal?: AbortSignal) {
   if (action === 'minimize') win.minimize();
   else if (action === 'toggleMaximize') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); }
+  else if (moduleEdits.participates(win)) return closeEditingWindow(win, signal);
   else win.close();
   return { action, closed: win.isDestroyed() };
 }
@@ -1484,6 +1547,7 @@ async function openNativeModuleView(moduleId: string, viewId: string): Promise<v
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
   moduleWindows.set(key, { moduleId, viewId, window: win });
   setupWindow(win);
+  bindModuleEditClose(win);
   win.on('closed', () => moduleWindows.delete(key));
   await win.loadFile(path.join(__dirname, '../../dist/index.html'), { query: { view: 'module', moduleId, viewId } });
 }
@@ -1509,15 +1573,19 @@ async function initializeModules(): Promise<void> {
       if (id === 'ovd-mail' && mailModule?.getSettingsStatus() !== undefined && mailModule.getSettingsStatus() !== 'clean') throw new Error('Bitte Mail-Einstellungen zuerst speichern oder zurücksetzen.');
       if (id === 'ovd-mcp' && mcpSettingsStatus !== 'clean') throw new Error('Bitte die MCP-Einstellungen zuerst speichern oder zurücksetzen.');
     },
+    protectViews: (id, signal) => moduleEdits.prepare({ moduleId: id }, false, signal),
     afterDisable: async id => {
       if (id === 'ovd-mail') mailModule?.stopPolling();
       if (id === 'ovd-files') filesModule?.deactivate();
       if (id === 'ovd-mcp') { await mcpModule?.deactivate(); mcpSettingsStatus = 'clean'; }
       for (const [kind, moduleId] of Object.entries(panelModules)) if (moduleId === id) panels.get(kind as WindowKind)?.close();
-      for (const item of [...moduleWindows.values()]) if (item.moduleId === id) item.window.close();
+      for (const item of moduleWindows.values()) if (item.moduleId === id) {
+        if (moduleEdits.participates(item.window)) item.window.destroy();
+        else item.window.close();
+      }
       panels.get('settings')?.webContents.send('settings:navigate', { category: 'modules' });
     }, changed: modulesChanged, attentionChanged: moduleAttentionChanged, openView: openNativeModuleView,
-    controlView: (moduleId, viewId, action) => { const win = moduleWindows.get(`${moduleId}:${viewId}`)?.window; if (!win || win.isDestroyed()) throw new Error('Dieses Modulfenster ist nicht geöffnet.'); return controlNativeWindow(win, action); },
+    controlView: (moduleId, viewId, action, signal) => { const win = moduleWindows.get(`${moduleId}:${viewId}`)?.window; if (!win || win.isDestroyed()) throw new Error('Dieses Modulfenster ist nicht geöffnet.'); return controlNativeWindow(win, action, signal); },
     openSettings: category => openSettingsCategory(category), confirm: confirmCapability });
   moduleRepositories = new ModuleRepositoryService({ configFile: path.join(userData, 'module-repositories.json'), userRoot: path.join(userData, 'modules'),
     getInstalled: id => moduleHost!.registry.getRuntimeRecord(id), installPackage: (input, signal) => moduleHost!.installPackage(input, signal),
@@ -1558,6 +1626,16 @@ async function initializeModules(): Promise<void> {
   ipcMain.handle('modules:repositories:refresh', (event, id: unknown) => { verifyPanel(event, ['settings']); return moduleRepositories!.refresh(z.string().uuid().optional().parse(id)); });
   ipcMain.handle('modules:repositories:install', (event, input: unknown) => { verifyPanel(event, ['settings']); return moduleRepositories!.install(repositoryInstallInputSchema.parse(input)); });
   ipcMain.on('modules:repositories:settings-status', (event, status: unknown) => { const settings = panels.get('settings'); if (settings && !settings.isDestroyed() && event.sender === settings.webContents && event.senderFrame === event.sender.mainFrame && ['clean', 'dirty', 'busy'].includes(String(status))) repositorySettingsStatus = status as 'clean' | 'dirty' | 'busy'; });
+  ipcMain.on('modules:view:mounted', (event, raw: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    const input = z.object({ moduleId: z.string().max(80), viewId: z.string().max(100), mounted: z.boolean() }).strict().safeParse(raw);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!input.success || !win) return;
+    const { moduleId, viewId, mounted } = input.data;
+    if (!mounted) { moduleEdits.unmount(win, moduleId, viewId); return; }
+    const view = allowedModuleDocument(win, moduleId, viewId);
+    if (view?.lifecycle) moduleEdits.mount({ window: win, moduleId, viewId, title: view.title });
+  });
   ipcMain.handle('modules:list', event => { verifySender(event); return moduleHost!.list(); });
   ipcMain.handle('modules:events:status', event => { verifyPanel(event, ['settings']); return moduleHost!.getEventStatus(); });
   ipcMain.handle('modules:events:subscriptions', (event, id: unknown, topics: unknown) => { verifyPanel(event, ['settings']); return moduleHost!.setEventSubscriptions(z.string().min(1).max(80).parse(id), z.array(z.string().min(1).max(160)).max(20).parse(topics), uiOperationContext(event)); });
@@ -1567,7 +1645,7 @@ async function initializeModules(): Promise<void> {
   ipcMain.handle('modules:open-view', (event, id: unknown, viewId: unknown) => { verifySender(event); if (typeof id !== 'string' || typeof viewId !== 'string') throw new Error('Ungültige Modulansicht.'); return moduleHost!.openView(id, viewId); });
   ipcMain.handle('modules:read-view', (event, id: unknown, viewId: unknown) => {
     verifySender(event);
-    if (typeof id !== 'string' || id.length > 80 || typeof viewId !== 'string' || viewId.length > 100 || !canLoadModuleDocument(event.sender, id, viewId)) throw new Error('Ungültige Modulansicht.');
+    if (typeof id !== 'string' || id.length > 80 || typeof viewId !== 'string' || viewId.length > 100 || !allowedModuleDocument(BrowserWindow.fromWebContents(event.sender), id, viewId)) throw new Error('Ungültige Modulansicht.');
     return moduleHost!.readView(id, viewId);
   });
   ipcMain.handle('modules:invoke', (event, id: unknown, tool: unknown, args: unknown) => { const moduleId = verifyModuleFrame(event, id); if (typeof tool !== 'string' || tool.length > 128) throw new Error('Ungültige Modulfunktion.'); return moduleHost!.invoke(moduleId, tool, args, uiOperationContext(event), true); });
@@ -1775,9 +1853,20 @@ app.on('before-quit', event => {
   if (mailModule?.getSendingCount()) { dialog.showErrorBox(native().mailBusy, native().waitForMail); return; }
   if (moduleRepositories?.list().busy) { dialog.showErrorBox(native().modulesBusy, native().waitForModules); return; }
   if (!confirmSettingsClose()) return;
-  allowSettingsUnload = repositorySettingsStatus === 'dirty' || speechSettingsStatus === 'dirty' || aiSettingsStatus === 'dirty' || agentSettingsStatus === 'dirty' || mcpSettingsStatus === 'dirty' || mailModule?.getSettingsStatus() === 'dirty';
+  allowSettingsUnload = hasDirtyHostSettings();
   quitting = true;
   void (async () => {
+    let releaseViews: (() => void) | undefined;
+    try {
+      try { releaseViews = await moduleEdits.prepare({}, true); }
+      catch (error) {
+        dialog.showErrorBox(native().appStaysOpen, error instanceof Error ? error.message : native().changesNotSaved);
+      }
+      if (!releaseViews) { quitting = false; allowSettingsUnload = false; return; }
+      await finishQuit();
+    } finally { if (!readyToQuit) releaseViews?.(); }
+  })();
+  async function finishQuit() {
     try {
       if (!await prepareChatClose()) { quitting = false; allowSettingsUnload = false; return; }
       mailModule?.stopPolling();
@@ -1817,6 +1906,6 @@ app.on('before-quit', event => {
       return;
     }
     speech?.dispose(); chatGptAuth().dispose(); moduleHost?.dispose(); readyToQuit = true; app.quit();
-  })();
+  }
 });
 app.on('window-all-closed', () => app.quit());
