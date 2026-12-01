@@ -28,7 +28,7 @@ export class OperationRunner {
   private readonly plans = new Map<string, Planned>();
   private readonly reserved = new Set<string>();
   private recovering = false;
-  constructor(private readonly journal: OperationJournal, private readonly host: ModuleHost, private readonly run: OperationRun, private readonly context: CapabilityContext, private readonly continuing = false, locale: UiLocale = defaultUiLocale) {
+  constructor(private readonly journal: OperationJournal, private readonly host: ModuleHost, private readonly run: OperationRun, private readonly context: CapabilityContext, private readonly continuing = false, locale: UiLocale = defaultUiLocale, private readonly results?: import('./chat-results').ChatResultCollector) {
     this.copy = operationText[locale];
   }
   private readonly copy: typeof operationText.en;
@@ -198,7 +198,7 @@ export class OperationRunner {
     };
     try {
       await validate(); signal.throwIfAborted();
-      const result = await this.host.invoke(moduleId, name, action.args ?? plan.prepared.args, { ...this.context, signal, operation: identity,
+      const raw = await this.host.invoke(moduleId, name, action.args ?? plan.prepared.args, { ...this.context, signal, operation: identity,
         validateOperation: validate,
         beforeDispatch: async () => {
           signal.throwIfAborted();
@@ -207,6 +207,8 @@ export class OperationRunner {
           action = await this.journal.markDispatched(action!.id, action!.attemptId); dispatched = true;
         }
       });
+      const preparedResult = this.results?.prepare(moduleId, raw);
+      const result = preparedResult ? preparedResult.result : raw;
       const outcome = inspectToolResult(result);
       // A failure reported after dispatch can still include a partial external
       // effect. Only the trusted read policy proves effect-free execution.
@@ -216,6 +218,7 @@ export class OperationRunner {
       const effect = !dispatched || action.binding.effect === 'read' ? 'none' : status === 'completed' ? 'applied' : 'unknown';
       const serialized = JSON.stringify(withOperation(wrapped, { ...action, status, effect }));
       action = await this.journal.finishAction(action.id, action.attemptId, { status, effect, result: serialized, ...(outcome.detail ? { detail: outcome.detail } : {}) });
+      if (!signal.aborted && action.status === 'completed') preparedResult?.commit?.();
       return withOperation(wrapped, action);
     } catch (error) {
       const uncertain = dispatched && action.binding.effect !== 'read';

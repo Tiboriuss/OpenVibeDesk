@@ -14,6 +14,7 @@ function metadata(message: ChatMessage, index: number): Omit<ChatHistoryPart, 't
     ...(message.status ? { status: message.status } : {}),
     ...(message.emailReference || message.emailRef ? { emailReference: { id: (message.emailReference?.id ?? message.emailRef!).slice(0, 128), ...(message.emailReference ? { subject: message.emailReference.subject.slice(0, 120) } : {}) } } : {}),
     ...(message.sessionRef ? { chatReference: { sessionId: message.sessionRef.id.slice(0, 128), title: message.sessionRef.title.slice(0, 120) } } : {}),
+    ...(message.resultReferences?.length ? { resultLinks: message.resultReferences.map(item => ({ key: item.key, title: item.title.slice(0, 48) })) } : {}),
     ...(message.references?.length ? { moduleReferences: message.references.slice(0, 5).map(reference => ({ moduleId: reference.moduleId.slice(0, 128), type: reference.type.slice(0, 80), id: reference.id.slice(0, 128), title: reference.title.slice(0, 120) })) } : {})
   };
 }

@@ -36,7 +36,7 @@ export function createReformulation(state: WorkspaceState, messageId: string, se
   const user: ChatMessage = { ...structuredClone(source.user), id: crypto.randomUUID() };
   delete user.clientRequestId;
   const memory = savedMemory(source.answer.memory);
-  const answer: ChatMessage = { id: crypto.randomUUID(), role: 'assistant', text: '', timestamp: now, status: 'streaming', evidence: source.evidence, ...(memory ? { memory } : {}), reformulationOf: { sessionId: source.session.id, messageId: source.answer.id } };
+  const answer: ChatMessage = { id: crypto.randomUUID(), role: 'assistant', text: '', timestamp: now, status: 'streaming', evidence: source.evidence, ...(source.answer.resultReferences?.length ? { resultReferences: structuredClone(source.answer.resultReferences) } : {}), ...(memory ? { memory } : {}), reformulationOf: { sessionId: source.session.id, messageId: source.answer.id } };
   messages.push(user, answer);
   const session: ChatSession = { id: crypto.randomUUID(), title: `${source.session.title.slice(0, 100)} (${chatHostText[locale].rephrased})`, createdAt: now, updatedAt: now, historyStart: Math.min(source.session.historyStart, messages.length - 2), messages };
   return { source, session, answer, state: { ...state, sessions: [session, ...state.sessions], activeSessionId: session.id, chat: messages } };

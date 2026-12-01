@@ -110,6 +110,7 @@ export class ModuleHost {
   private readonly ajv = new Ajv({ strict: true, validateFormats: false, ownProperties: true, coerceTypes: false, useDefaults: false, removeAdditional: false });
   private readonly activation = new Map<string, Promise<void>>();
   private changing = false;
+  private readonly restarting = new Set<string>();
   private readonly pending = new Map<string, number>();
   private readonly toolProviders = new Map<string, ModuleToolProvider<CapabilityContext>>();
   private readonly providerOffers = new Map<string, { fingerprint: string; retired: boolean }>();
@@ -118,10 +119,15 @@ export class ModuleHost {
 
   constructor(private readonly options: HostOptions) {
     this.runtimes = new ModuleRuntimeManager({ dataRoot: options.dataRoot,
-      onAttention: (id, notice) => this.publishAttention(id, notice),
+      onAttention: (id, notice) => this.publishAttention(id, notice, true),
       onAttentionClear: (id, key) => this.clearAttention(id, key),
-      onPublishEvent: (id, fingerprint, event) => this.publishModuleEvent(id, event, fingerprint),
-      onFailure: (id, reason) => { this.registry.fail(id, reason); this.bindings.delete(id); this.clearModuleAttention(id); options.changed(); } });
+      onPublishEvent: (id, fingerprint, event, isCurrent) => this.publishModuleEvent(id, event, fingerprint, isCurrent),
+      onFailure: (id, reason) => {
+        this.registry.runtimeFailed(id, reason);
+        this.activation.delete(id);
+        this.clearModuleAttention(id);
+        options.changed();
+      } });
     this.eventDispatcher = new ModuleEventDispatcher({
       currentGrant: delivery => this.eventGrantCurrent(delivery),
       allowed: delivery => this.eventDeliveryAllowed(delivery),
@@ -227,12 +233,19 @@ export class ModuleHost {
     await this.runtimes.deliverEvent(record, delivery.event, signal);
   }
   /** Source identity and publication namespace always come from the approved host record. */
-  async publishModuleEvent(id: string, raw: unknown, expectedFingerprint?: string): Promise<void> {
+  async publishModuleEvent(id: string, raw: unknown, expectedFingerprint?: string, isCurrent?: () => boolean): Promise<void> {
     if (this.changing) throw new Error('Die Modulverwaltung wird geändert.');
-    const record = this.requireReady(id), event = moduleEventSchema.parse(raw);
+    // activate() may publish before its ready acknowledgement. Keep ordinary tool discovery closed.
+    const source = () => {
+      if (isCurrent && !isCurrent()) throw new Error('Die Ereignisquelle wurde geändert.');
+      const current = this.registry.getRuntimeRecord(id);
+      if (isCurrent && this.restarting.has(id) && current?.module.status === 'runtime_failed') return current;
+      return this.requireReady(id);
+    };
+    const record = source(), event = moduleEventSchema.parse(raw);
     if (event.source.moduleId !== id || expectedFingerprint && record.fingerprint !== expectedFingerprint || (!event.type.startsWith(id + '.') || event.type.slice(id.length + 1).includes('.')) || !record.module.manifest?.contributions.events?.publications.includes(event.type)) throw new Error('Dieses Modul darf das Ereignis nicht veröffentlichen.');
     await this.registry.verifyUnchanged(id);
-    if (this.requireReady(id).fingerprint !== record.fingerprint) throw new Error('Die Ereignisquelle wurde geändert.');
+    if (source().fingerprint !== record.fingerprint) throw new Error('Die Ereignisquelle wurde geändert.');
     await enqueueModuleEvent({ event, recipients: this.captureEventRecipients(event.type) });
     this.notifyEventsChanged();
   }
@@ -248,8 +261,8 @@ export class ModuleHost {
   notifyEventsChanged(): void { this.eventDispatcher.wake(); }
   isReady(id: string): boolean { return this.registry.getModule(id)?.status === 'ready'; }
   /** Built-ins are trusted callers; process IDs are bound by ModuleRuntimeManager. */
-  publishAttention(moduleId: string, raw: ModuleAttentionInput): void {
-    if (!this.isReady(moduleId)) return;
+  publishAttention(moduleId: string, raw: ModuleAttentionInput, fromRuntime = false): void {
+    if (!this.isReady(moduleId) && !(fromRuntime && this.restarting.has(moduleId))) return;
     const notice = moduleAttentionInputSchema.parse(raw), key = JSON.stringify([moduleId, notice.key]);
     const previous = this.attention.get(key);
     if (!previous) {
@@ -728,29 +741,77 @@ export class ModuleHost {
       }
       if (!binding.validate!(args)) throw new Error('Die Argumente entsprechen nicht dem deklarierten Modulschema.');
       if (binding.confirmation && !await this.options.confirm(context, binding.confirmation.title ?? this.getModule(record.module.id)?.title ?? record.module.title, binding.confirmation.message)) return { outcome: 'cancelled', cancelled: true, message: moduleDialogs[this.locale].cancelled };
-      this.requireReady(id);
-      let starting = this.activation.get(id);
-      if (!starting) { starting = this.registry.verifyUnchanged(id).then(() => this.runtimes.start(record)); this.activation.set(id, starting); }
-      await starting;
+      await this.startProcess(id);
       context.signal.throwIfAborted();
       await this.beforeOperationDispatch(context);
       return await this.runtimes.invoke(record, binding.action, args, context.signal, context.operation);
     } finally { this.pending.set(id, Math.max(0, (this.pending.get(id) ?? 1) - 1)); }
   }
+  runtimeFailureId(id: string): string | undefined {
+    const record = this.registry.getRuntimeRecord(id);
+    return record?.module.status === 'runtime_failed' ? record.failureId : undefined;
+  }
+
+  /** Restart the approved process only. Leave its frames, grants and operation journal intact. */
+  async restart(id: string, context: CapabilityContext): Promise<boolean> {
+    this.assertAgentAccess(context);
+    context.signal.throwIfAborted();
+    const copy = moduleDialogs[this.locale];
+    const record = this.registry.getRuntimeRecord(id);
+    if (!record?.failureId || record.module.status !== 'runtime_failed' || record.module.manifest?.runtime.type !== 'process' ||
+        record.module.required || this.config.disabled.includes(id) || this.configError || this.config.approvals[id] !== record.fingerprint) {
+      throw new Error(copy.restartUnavailable);
+    }
+    const check = () => {
+      this.assertAgentAccess(context);
+      context.signal.throwIfAborted();
+      if (this.configError || this.config.approvals[id] !== record.fingerprint || this.runtimeFailureId(id) !== record.failureId) throw new Error(copy.restartChanged);
+    };
+    if (this.restarting.has(id) || this.changing || this.pending.get(id)) throw new Error(copy.restartBusy);
+    this.restarting.add(id);
+    try {
+      if (context.origin === 'agent' && !await this.options.confirm(context, copy.restart(this.getModule(id)?.title ?? record.module.title), copy.restartDetail)) return false;
+      check();
+      await this.registry.verifyUnchanged(id);
+      await this.beforeOperationDispatch(context);
+      check();
+      const started = this.runtimes.start(record, { authorize: async () => {
+        await this.registry.verifyUnchanged(id);
+        check();
+      } });
+      const cancelStartup = () => this.runtimes.stop(id);
+      context.signal.addEventListener('abort', cancelStartup, { once: true });
+      try {
+        await started;
+        await this.registry.verifyUnchanged(id);
+        check();
+        this.registry.runtimeRecovered(id, record.failureId);
+      } catch (error) {
+        this.runtimes.stop(id);
+        this.clearModuleAttention(id);
+        context.signal.throwIfAborted();
+        throw error;
+      } finally { context.signal.removeEventListener('abort', cancelStartup); }
+      this.activation.set(id, started);
+      this.options.changed();
+      if (this.listAttention(id).length) this.options.attentionChanged?.();
+      return true;
+    } finally { this.restarting.delete(id); }
+  }
   async setEnabled(id: string, enabled: boolean, context: CapabilityContext): Promise<boolean> {
     this.assertAgentAccess(context); context.signal.throwIfAborted();
-    if (this.changing) throw new Error('Es wird bereits ein Modul geändert.');
+    if (this.changing || this.restarting.has(id)) throw new Error('Es wird bereits ein Modul geändert.');
     if (this.configError) throw new Error('Die lokale Modulkonfiguration ist nicht lesbar. Bitte module-settings.json prüfen; die vorhandene Datei bleibt erhalten.');
     const record = this.registry.getRuntimeRecord(id);
     if (!record || typeof enabled !== 'boolean') throw new Error('Ungültiges Modul.');
     if (record.module.required) throw new Error('Das Pflichtmodul bleibt immer aktiv.');
     if (enabled && record.module.status === 'ready' || !enabled && record.module.status === 'disabled') return true;
     if (enabled && !['disabled', 'approval_required'].includes(record.module.status)) throw new Error(record.module.reason ?? 'Dieses Modul kann nicht aktiviert werden.');
-    if (!enabled && !['ready', 'approval_required', 'invalid'].includes(record.module.status)) throw new Error(record.module.reason ?? 'Dieses Modul kann nicht deaktiviert werden.');
+    if (!enabled && !['ready', 'approval_required', 'invalid', 'runtime_failed'].includes(record.module.status)) throw new Error(record.module.reason ?? 'Dieses Modul kann nicht deaktiviert werden.');
     const initialStatus = record.module.status, initialFingerprint = record.fingerprint;
     const assertUnchanged = () => {
       const current = this.registry.getRuntimeRecord(id);
-      if (this.changing || this.configError || !current || current.fingerprint !== initialFingerprint || current.module.status !== initialStatus) throw new Error('Das Modul wurde inzwischen geändert. Bitte seinen aktuellen Zustand prüfen.');
+      if (this.changing || this.restarting.has(id) || this.configError || !current || current.fingerprint !== initialFingerprint || current.module.status !== initialStatus) throw new Error('Das Modul wurde inzwischen geändert. Bitte seinen aktuellen Zustand prüfen.');
       if (!enabled && ((this.pending.get(id) ?? 0) > 0 || this.runtimes.isBusy(id))) throw new Error('In diesem Modul läuft noch ein Vorgang. Bitte warte auf dessen Abschluss.');
     };
     const processModule = record.module.manifest?.runtime.type === 'process';
@@ -807,7 +868,7 @@ export class ModuleHost {
   }
   /** Install metadata only. New or changed code still needs the ordinary explicit fingerprint approval. */
   async installPackage(input: ModulePackageInstall, signal?: AbortSignal): Promise<ModuleInfo> {
-    if (this.changing) throw new Error('Es wird bereits ein Modul geändert.');
+    if (this.changing || this.restarting.has(input.moduleId)) throw new Error('Es wird bereits ein Modul geändert.');
     if (this.configError) throw new Error('Die lokale Modulkonfiguration ist nicht lesbar. Bitte module-settings.json prüfen.');
     if (!/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/.test(input.moduleId) || input.moduleId.length > 80 || input.moduleId.startsWith('ovd-')) throw new Error('Ungültige oder reservierte Modul-ID.');
     if (input.expectedFingerprint !== undefined && !/^[a-f0-9]{64}$/.test(input.expectedFingerprint)) throw new Error('Ungültiger installierter Modulfingerabdruck.');

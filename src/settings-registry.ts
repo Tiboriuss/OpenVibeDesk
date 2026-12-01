@@ -55,7 +55,7 @@ export const settingsEntries = [
     'aktualisierung aktuell neu version update software release installer download alpha beta vorschau stabil start startup github automatische updates preview stable',
     ...Object.values(appUpdateText).flatMap(copy => [copy.currentVersion, copy.channel, copy.atStartup, copy.check])
   ].join(' '), apply: 'immediate' },
-  { id: 'modules.installed', category: 'modules', title: 'Installierte Module', description: 'Module aktivieren, deaktivieren und ihren Zustand prüfen', keywords: 'modul module plugin plugins erweiterung zusatz addon aktiv deaktiv status freigabe ereignis ereignisse event events abonnement abonnements hintergrund gedächtnis memory lernen automatisch zustellung warteschlange quellen', apply: 'immediate' },
+  { id: 'modules.installed', category: 'modules', title: 'Installierte Module', description: 'Module aktivieren, deaktivieren und ihren Zustand prüfen', keywords: 'modul module plugin plugins erweiterung zusatz addon aktiv deaktiv neustart neu starten absturz abgestürzt angehalten status freigabe ereignis ereignisse event events abonnement abonnements hintergrund gedächtnis memory lernen automatisch zustellung warteschlange quellen', apply: 'immediate' },
   { id: 'modules.repositories', category: 'modules', title: 'Modulquellen & Katalog', description: 'Öffentliche und private Repositories, Module installieren und aktualisieren', keywords: 'repository repositories repo github quelle quellen katalog catalog modul module herunterladen download installieren installation aktualisieren update updates token privat private firma unternehmen zugang erweiterung plugin', apply: 'save' },
   navigationOrderEntry
 ] as const;
@@ -72,7 +72,7 @@ const englishSearch: Record<string, string> = {
   'dock.appearance': 'bar layout appearance size orientation',
   'dock.behavior': 'behavior keep on top collapse hide automatically',
   'diagnostics.logging': 'diagnostic logging export clear logs',
-  'modules.installed': 'installed modules enable disable',
+  'modules.installed': 'installed modules enable disable restart stopped crashed recover',
   'modules.repositories': 'module repositories catalog install update',
   'modules.navigationOrder': 'entries order sort reorder modules'
 };

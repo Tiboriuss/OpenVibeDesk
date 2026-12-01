@@ -2,7 +2,7 @@
 
 [Documentation](../../docs/README.md) · [Building modules](../../CONTRIBUTING.md#building-modules) · [Repository distribution](../../docs/module-repositories.md) · [Architecture](../../docs/architecture.md)
 
-This example is an optional module. It requires host API revision 3 for its editable window and uses the shared Chat attachment action. Use the current OVD development checkout to try it.
+This optional module requires host API revision 4. It supplies chat result links to saved notes and supports attaching a note to the next message. Use the current OVD development checkout to try it.
 
 ## Try it
 
@@ -21,9 +21,19 @@ Both copies use the ID `sample-notes`. Use one installation method per profile: 
 
 Use the local example from this checkout for this workflow. Save a note such as “Workshop lift inspection” in Notes and select **Attach to chat** beside it. The draft shows the note's first line as a reference chip. To try the Assistant route independently, remove the chip and send “Find my workshop lift inspection note and attach it to my next message.” The same note appears in the composer. Leave that draft unsent and restart OVD. Opening the conversation restores the chip and any draft text.
 
+### Open a search result
+
+Save two notes with the same first line and different details on the second line. Ask the Assistant to list them in a table. Open a linked title in the answer, then choose **Back to notes** to return to the existing list and unsaved editor. Reopening the link after an OVD restart resolves the saved note ID again. A deleted note is unavailable even if another note has the same title.
+
+The list tool returns `resultReferences` alongside the page of notes. The `note` reference type declares `openView: "notes"`. The isolated view receives `ovd:open-reference`, reads the record through `sample-notes.reference` and acknowledges the exact identity after focusing it. The original note text is inserted as plain text.
+
 ### Close Notes during a save
 
 Enter a note, select **Save note**, then close Notes. The host waits for the pending write. Reopen Notes after restarting OVD to see the saved note. If storage reports an error, the window stays open and the editor keeps its text. If you type something new while the original save is running, those edits stay in the editor and are included in the next close decision. Closing with unsaved edits lets you return to the editor, save, or discard them.
+
+### Recover an open Notes editor
+
+After a Notes process failure, leave the editor open. Select **Restart** under **Settings → Modules → Notes**, or ask Chat to “Restart Notes.” A draft remains available in the same editor. If a save was interrupted, refresh the list to see whether it reached storage. Restarting never invokes `sample-notes.add`. [Module recovery](../../docs/getting-started.md#restart-a-stopped-module)
 
 ## How it works
 

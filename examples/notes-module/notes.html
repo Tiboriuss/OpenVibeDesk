@@ -9,10 +9,19 @@
 
 .note-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .note-actions button{min-height:28px;padding:4px 9px}
+
+#note-detail>article{margin-top:12px;padding:15px;border:1px solid #d6deea;border-radius:9px;background:white}
+#note-detail article:focus-visible{outline:2px solid #6555c7;outline-offset:2px}
+#note-detail article p{color:#18253c;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:9px}
 </style>
 </head>
 <body>
 <main>
+<section id="note-detail" hidden>
+<button type="button" id="back" data-en="Back to notes">Zurück zu den Notizen</button>
+<article tabindex="-1"><p></p><time></time></article>
+</section>
+<div id="library">
 <header><div><h1 data-en="Notes">Notizen</h1><p data-en="Save your thoughts and find them later.">Gedanken festhalten und später wiederfinden.</p></div><button id="refresh" type="button" data-en="Refresh">Aktualisieren</button></header>
 <section class="note-editor" aria-label="Neue Notiz"><label for="note" data-en="New note">Neue Notiz</label><textarea id="note" maxlength="2000" required placeholder="Was möchtest du dir merken?"></textarea><div><small id="length">0 / 2000 Zeichen</small><button id="save" type="button" data-en="Save note" disabled>Notiz speichern</button></div></section>
 <div class="search"><input id="search" type="search" maxlength="120" aria-label="Notizen durchsuchen" placeholder="Notizen durchsuchen …"><span id="count"></span></div>
@@ -21,6 +30,7 @@
 <div class="empty" id="empty" hidden>Noch keine Notizen vorhanden.</div>
 <button id="more" type="button" data-en="Load more notes" hidden>Weitere Notizen laden</button>
 <footer data-en="Notes are stored locally. You can also ask the OVD Assistant to add or search for a note.">Die Notizen liegen lokal im Datenverzeichnis dieses Moduls. Du kannst auch den OVD-Assistenten bitten, eine Notiz anzulegen oder zu suchen.</footer>
+</div>
 </main>
 <script>
 'use strict';
@@ -50,6 +60,55 @@ let editRevision = 0, saving;
 const labels = [...document.querySelectorAll('[data-en]')].map(element => ({ element, de: element.textContent, en: element.dataset.en }));
 function t(de, en) { return locale === 'en' ? en : de; }
 function labelAttach(button) { button.textContent = t('An Chat anhängen', 'Attach to chat'); }
+const library = document.getElementById('library'), detail = document.getElementById('note-detail');
+let navigation = 0, returnFocus, returnScroll = 0;
+
+function showLibrary() {
+  navigation++;
+  if (detail.hidden) return;
+  detail.hidden = true;
+  library.hidden = false;
+  (returnFocus?.isConnected ? returnFocus : search).focus({ preventScroll: true });
+  window.scrollTo(0, returnScroll);
+}
+
+document.getElementById('back').addEventListener('click', showLibrary);
+addEventListener('message', async event => {
+  const request = event.data;
+  if (event.source !== parent || request?.type !== 'ovd:open-reference' ||
+      typeof request.requestId !== 'string' || !request.requestId || request.requestId.length > 100) return;
+  const { requestId, reference } = request;
+  const current = ++navigation;
+  let opened = false;
+  try {
+    if (reference?.moduleId === 'sample-notes' && reference.type === 'note' &&
+        typeof reference.id === 'string' && reference.id.length > 0 && reference.id.length <= 100) {
+      const note = await requestHost({ type: 'ovd:invoke', tool: 'sample-notes.reference', args: { id: reference.id } });
+      if (current === navigation && note.id === reference.id && note.type === 'note' && note.moduleId === 'sample-notes') {
+        if (detail.hidden) {
+          returnFocus = library.contains(document.activeElement) ? document.activeElement : search;
+          returnScroll = window.scrollY;
+        }
+        const article = detail.querySelector('article'), date = article.querySelector('time');
+        article.dataset.noteId = note.id;
+        article.setAttribute('aria-label', note.title);
+        article.querySelector('p').textContent = note.text;
+        date.dateTime = note.sourceUpdatedAt;
+        formatDate(date);
+        library.hidden = true;
+        detail.hidden = false;
+        article.focus();
+        opened = true;
+      }
+    }
+  } catch {
+    // Deletion or an unavailable backend leaves the exact source unresolved.
+  }
+  if (!opened && current === navigation) showLibrary();
+  parent.postMessage({ type: 'ovd:open-reference-result', requestId, opened,
+    ...(opened ? { reference: { moduleId: 'sample-notes', type: 'note', id: reference.id } } : {}) }, '*');
+});
+
 function formatDate(date) { date.textContent = new Date(date.dateTime).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }); }
 function updateSummary() {
   if (total !== undefined) count.textContent = new Intl.NumberFormat(locale).format(total) + ' ' + (total === 1 ? t('Notiz', 'note') : t('Notizen', 'notes'));
@@ -66,7 +125,7 @@ addEventListener('message', event => {
   search.setAttribute('aria-label', t('Notizen durchsuchen', 'Search notes'));
   search.placeholder = t('Notizen durchsuchen …', 'Search notes…');
   list.setAttribute('aria-label', t('Gespeicherte Notizen', 'Saved notes'));
-  list.querySelectorAll('time').forEach(formatDate);
+  document.querySelectorAll('time[datetime]').forEach(formatDate);
   list.querySelectorAll('.note-actions button').forEach(labelAttach);
   updateSummary();
 });

@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Bot, BookOpen, Brain, Check, ChevronRight, CircleAl
 import { ChatMarkdown } from './ChatMarkdown';
 import { SpeechInput, SpeechPreview, type SpeechPreviewState } from './SpeechInput';
 import type { ChatMessage, EmailReferenceSummary, RendererWorkspaceState } from '../shared/model';
-import type { OperationRunSummary } from '../shared/operations';
+import type { OperationActionSummary, OperationRunSummary } from '../shared/operations';
 import type { ChatGptStatus } from '../shared/chatgpt';
 import { deriveMemoryPresentation, normalizeMemoryRecallSnapshot, type MemoryRecallSnapshot } from '../shared/module-memory';
 import { SESSION_DRAG_PREFIX, SESSION_DRAG_TYPE } from './SessionsView';
@@ -12,6 +12,7 @@ import { MODULE_REFERENCE_DRAG_TYPE, moduleReferenceKey, readModuleReferenceDrag
 import { messagePresentation, composerRecoveryText } from './chat-locale';
 import { assistantText } from './assistant-copy';
 import { useUiLocale } from './locale';
+import { formDetail } from './form-feedback';
 import './modern-chat.css';
 
 type Tier = 'smart' | 'simple';
@@ -31,7 +32,7 @@ function toolDetail(value?: string): string {
   const detail = (value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer […]').replace(/\b(api[-_ ]?key|password|passwort|secret|token|authorization)\s*[:=]\s*[^\s,;]+/gi, '$1=[…]').replace(/\s+/g, ' ').trim();
   return detail.length > 240 ? `${detail.slice(0, 237)}…` : detail;
 }
-function ToolActivity({ events, children }: { events: NonNullable<ChatMessage['toolEvents']>; children?: ReactNode }) {
+function ToolActivity({ events, children, updatedOutcome = false }: { events: NonNullable<ChatMessage['toolEvents']>; children?: ReactNode; updatedOutcome?: boolean }) {
   const locale = useUiLocale();
   const labels = assistantText[locale];
   const failed = events.filter(event => event.status === 'failed').length;
@@ -41,7 +42,7 @@ function ToolActivity({ events, children }: { events: NonNullable<ChatMessage['t
   const summary = [failed ? `${failed.toLocaleString(locale)} ${labels.failed}` : '', uncertain ? `${uncertain.toLocaleString(locale)} ${labels.unclear}` : '', cancelled ? `${cancelled.toLocaleString(locale)} ${labels.cancelled}` : ''].filter(Boolean).join(' · ') || labels.done;
   const statusLabel = { completed: labels.done, failed: labels.failed, cancelled: labels.cancelled, uncertain: labels.uncertainOutcome };
   return <details className={`tool-events${failed ? ' has-failures' : ''}${uncertain ? ' has-uncertain' : ''}${cancelled ? ' has-cancelled' : ''}`}>
-    <summary><ChevronRight size={13} aria-hidden="true"/>{failed ? <CircleAlert size={13} aria-hidden="true"/> : uncertain ? <CircleHelp size={13} aria-hidden="true"/> : cancelled ? <Square size={12} aria-hidden="true"/> : <Check size={13} aria-hidden="true"/>}<span>{label}</span><small>{summary}</small></summary>
+    <summary><ChevronRight size={13} aria-hidden="true"/>{updatedOutcome ? null : failed ? <CircleAlert size={13} aria-hidden="true"/> : uncertain ? <CircleHelp size={13} aria-hidden="true"/> : cancelled ? <Square size={12} aria-hidden="true"/> : <Check size={13} aria-hidden="true"/>}<span>{label}</span>{!updatedOutcome && <small>{summary}</small>}</summary>
     <div className="tool-event-list" aria-label={labels.actions}>{events.map((event, index) => {
       const detail = event.status !== 'completed' ? toolDetail(event.detail) : '';
       return <div key={index} className={event.status}>{event.status === 'failed' ? <CircleAlert size={12} aria-hidden="true"/> : event.status === 'uncertain' ? <CircleHelp size={12} aria-hidden="true"/> : event.status === 'cancelled' ? <Square size={11} aria-hidden="true"/> : <Check size={12} aria-hidden="true"/>}<span className="tool-event-description"><span>{activityLabel(event, labels)}</span>{detail && <span className="tool-event-detail">{detail}</span>}</span><small>{statusLabel[event.status]}</small></div>;
@@ -92,53 +93,104 @@ function AgentLimitNotice({ limit, onOpen }: { limit?: ChatMessage['agentRunLimi
   return <div className="message-limit-status" role="status"><strong><CircleAlert size={14} aria-hidden="true"/>{limit?.reason === 'context_budget' ? labels.contextLimit : labels.agentLimit}</strong><p>{explanation}{next ? ` ${next}` : ''}</p>{limit?.context && <small>{limit.context.estimatedInputTokens.toLocaleString(locale)} {labels.estimatedInput} · {labels.budget} {limit.context.inputTokenBudget.toLocaleString(locale)} · {labels.outputReserve} {limit.context.outputTokenReserve.toLocaleString(locale)}</small>}{limit && limit.toolCalls > 0 && <small>{number(limit.toolRounds)} {limit.toolRounds === 1 ? labels.round : labels.rounds} · {number(limit.toolCalls)} {limit.toolCalls === 1 ? labels.call : labels.calls} · {number(limit.discoveryCalls)} {labels.discovery} · {number(limit.actionCalls)} {labels.actionCalls} · {number(Math.max(0, Math.round(limit.elapsedMs / 1000)))} s</small>}<button type="button" onClick={onOpen}>{labels.agentSettings}</button></div>;
 }
 
-function OperationStatus({ message, sessionId, sending }: { message: ChatMessage; sessionId: string; sending: boolean }) {
+function needsStatusCheck(action: OperationActionSummary) {
+  return action.status === 'uncertain' || action.effect === 'unknown';
+}
+
+function journalActionLabels(actions: OperationActionSummary[], fallback: string, locale: string) {
+  const names = actions.map(action => toolDetail(action.label) || fallback);
+  const seen = new Set<string>(), repeated = new Set<string>();
+  for (const name of names) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return new Map(actions.map((action, index) => {
+    const name = names[index];
+    return [action.id, repeated.has(name) ? `${name} (#${(index + 1).toLocaleString(locale)})` : name];
+  }));
+}
+
+function OperationStatus({ message, sessionId, sending, onContinue, latest }: {
+  message: ChatMessage; sessionId: string; sending: boolean; onContinue(): void; latest: boolean;
+}) {
   const locale = useUiLocale();
   const labels = assistantText[locale];
   const [open, setOpen] = useState(false);
   const [summary, setSummary] = useState<OperationRunSummary | null>();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState<string>();
+  const [checkError, setCheckError] = useState<{ id: string; detail: string }>();
+  const [checked, setChecked] = useState<string>();
   const [checking, setChecking] = useState<string>();
   const [revision, setRevision] = useState(0);
+  const interrupted = canContinue(message);
+  const recordedUncertainty = !!message.toolEvents?.some(event => event.status === 'uncertain');
   useEffect(() => {
-    if (!open) return;
+    if (!open && (!interrupted || sending)) return;
     let current = true;
-    setLoading(true); setError('');
-    void window.workspace.getChatRun(message.id, sessionId).then(value => { if (current) setSummary(value); }, reason => { if (current) setError(reason instanceof Error ? reason.message : String(reason)); }).finally(() => { if (current) setLoading(false); });
+    setLoading(true); setLoadError(undefined);
+    void window.workspace.getChatRun(message.id, sessionId).then(value => { if (current) setSummary(value); }, reason => { if (current) setLoadError(toolDetail(formDetail(reason, locale))); }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [open, message.id, message.operationRunId, message.status, message.toolEvents?.length, sessionId, revision]);
+  }, [open, interrupted, sending, locale, message.id, message.operationRunId, message.status, message.toolEvents?.length, sessionId, revision]);
   async function reconcile(actionId: string) {
-    if (checking || sending) return;
-    setChecking(actionId); setError('');
-    try { await window.workspace.reconcileChatAction(actionId); setRevision(value => value + 1); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    if (checking || sending || loading) return;
+    setChecking(actionId); setChecked(undefined); setCheckError(undefined);
+    try {
+      const result = await window.workspace.reconcileChatAction(actionId);
+      setSummary(value => value && { ...value, actions: value.actions.map(action => action.id === result.id ? result : action) });
+      setChecked(result.id);
+    } catch (reason) { setCheckError({ id: actionId, detail: toolDetail(formDetail(reason, locale)) }); }
     finally { setChecking(undefined); }
   }
   const actions = summary?.actions ?? [];
-  const uncertain = actions.filter(action => action.status === 'uncertain' || action.effect === 'unknown').length;
+  const uncertain = actions.filter(needsStatusCheck);
+  const names = journalActionLabels(actions, labels.action, locale);
+  const failedCheck = checkError && uncertain.some(action => action.id === checkError.id) ? checkError : undefined;
   const failed = actions.filter(action => action.status === 'failed').length;
-  const completed = actions.filter(action => action.status === 'completed').length;
-  const stateLabel = uncertain ? `${uncertain.toLocaleString(locale)} ${labels.unclear}` : failed ? `${failed.toLocaleString(locale)} ${labels.failed}` : actions.length && completed === actions.length ? labels.done : actions.length ? labels.pending : '';
+  const completed = actions.length > 0 && actions.every(action => action.status === 'completed');
+  const stateLabel = uncertain.length ? `${uncertain.length.toLocaleString(locale)} ${labels.unclear}` : failed ? `${failed.toLocaleString(locale)} ${labels.failed}` : completed ? labels.done : actions.length ? labels.pending : '';
   const statusLabels = { prepared: labels.prepared, running: labels.running, completed: labels.done, failed: labels.failed, cancelled: labels.cancelled, uncertain: labels.uncertainOutcome };
   const effectLabels = { none: labels.noEffect, applied: labels.applied, unknown: labels.unknownEffect };
-  return <details className="tool-events operation-journal" onToggle={event => setOpen(event.currentTarget.open)}>
+  const updatedOutcome = recordedUncertainty && !!summary && actions.length > 0 && !uncertain.length;
+  const checkedAction = checked && actions.find(action => action.id === checked);
+  let outcome = updatedOutcome ? `${labels.taskStatus} · ${stateLabel}` : '';
+  if (checkedAction) {
+    const checkedLabel = needsStatusCheck(checkedAction) ? labels.stillUncertain
+      : checkedAction.status === 'failed' && checkedAction.effect === 'none' ? labels.noEffect : statusLabels[checkedAction.status];
+    outcome = `${names.get(checkedAction.id)} · ${checkedLabel}`;
+  }
+  const canResume = interrupted && summary && loadError === undefined && summary.run.status !== 'running'
+    && !actions.some(action => action.status === 'running' || action.effect === 'unknown')
+    && !(summary.run.status === 'completed' && actions.every(action => action.status === 'completed'));
+  const journal = <details className="tool-events operation-journal" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><ChevronRight size={13} aria-hidden="true"/><span>{labels.taskStatus}</span>{summary && <small>{actions.length.toLocaleString(locale)} {actions.length === 1 ? labels.step : labels.steps}{stateLabel ? ` · ${stateLabel}` : ''}</small>}</summary>
     {open && <div className="operation-journal-content" aria-busy={loading || !!checking}>
       {loading && <small role="status">{labels.loadingTask}</small>}
       {!loading && summary === null && <p>{labels.noJournal}</p>}
       {!loading && summary && !actions.length && <p>{labels.noActionsLogged}</p>}
-      {summary && actions.map(action => <div key={action.id} className={`operation-action ${action.status}`}>
-        <div className="operation-action-heading"><span>{toolDetail(action.label) || labels.action}</span><small>{statusLabels[action.status]}</small></div>
+      {actions.map(action => <div key={action.id} className={`operation-action ${action.status}`}>
+        <div className="operation-action-heading"><span>{names.get(action.id)}</span><small>{statusLabels[action.status]}</small></div>
         <small className={action.effect === 'unknown' ? 'operation-effect-unknown' : ''}>{effectLabels[action.effect]}</small>
         {action.detail && <small className="operation-action-detail">{toolDetail(action.detail)}</small>}
-        {(action.status === 'uncertain' || action.effect === 'unknown') && <button type="button" disabled={sending || loading || !!checking} onClick={() => void reconcile(action.id)} title={labels.checkStatusHint} aria-label={`${labels.checkStatus}: ${toolDetail(action.label) || labels.action}`}>{checking === action.id ? labels.checking : labels.checkStatus}</button>}
       </div>)}
-      {uncertain > 0 && <p className="operation-journal-note">{labels.uncertainHelp}</p>}
-      {error && <p className="operation-journal-error" role="alert">{error}</p>}
+      {failedCheck?.detail && <p className="operation-journal-error">{names.get(failedCheck.id)} · {failedCheck.detail}</p>}
+      {loadError && <p className="operation-journal-error">{loadError}</p>}
+      {canResume && uncertain.length > 0 && <button type="button" title={labels.continueHint} disabled={sending || loading || !!checking} onClick={onContinue}>{labels.continueTask}</button>}
       <button type="button" className="operation-journal-refresh" disabled={loading || !!checking} onClick={() => setRevision(value => value + 1)}>{labels.refresh}</button>
     </div>}
   </details>;
+  return <>
+    <div className="operation-recovery">
+      <span className={outcome ? undefined : 'sr-only'} role={latest || checking || checked ? 'status' : undefined}>{outcome || (uncertain.length > 0 ? labels.uncertainReply : '')}</span>
+      {uncertain.map(action => <button key={action.id} type="button" disabled={sending || loading || !!checking} onClick={() => void reconcile(action.id)} title={labels.checkStatusHint} aria-label={`${labels.checkStatus}: ${names.get(action.id)}`}>
+        <CircleHelp size={14} aria-hidden="true"/>{checking === action.id ? labels.checking : labels.checkStatus}{uncertain.length > 1 && ` · ${names.get(action.id)}`}
+      </button>)}
+      {canResume && !uncertain.length && <button type="button" title={labels.continueHint} disabled={sending || loading} onClick={onContinue}><Play size={14} aria-hidden="true"/>{labels.continueTask}</button>}
+      {loadError !== undefined || failedCheck ? <span className="operation-journal-error" role="alert">{loadError !== undefined ? labels.taskLoadFailed : labels.checkUnavailable}</span> : null}
+      {loadError !== undefined && interrupted && <button type="button" disabled={sending || loading} onClick={() => setRevision(value => value + 1)}>{labels.refresh}</button>}
+    </div>
+    {message.toolEvents?.length ? <ToolActivity events={message.toolEvents} updatedOutcome={updatedOutcome}>{journal}</ToolActivity> : journal}
+  </>;
 }
 
 function canContinue(message: ChatMessage): boolean {
@@ -306,11 +358,14 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
     } catch { setCopyError(labels.copyFailed); }
   }
   function hasPreviousUser(id: string): boolean { const index = state.chat.findIndex(message => message.id === id); return index >= 0 && (!!state.presentation?.chatHasEarlierUser || state.chat.slice(Math.max(0, (active?.historyStart ?? 0) - (state.presentation?.chatStart ?? 0)), index).some(message => message.role === 'user')); }
+  const lastMessage = messages.at(-1);
+  const completedAnnouncement = lastMessage && !canContinue(lastMessage) ? labels.completedReply : '';
+  const replyStatus = { completed: completedAnnouncement, failed: labels.interruptedReply, cancelled: labels.stoppedReply, limited: labels.limitReached, streaming: '' };
   function send() { if (!composerLocked && !composerIssue && !sending && !speechBusy && !emailLoading && !referencesLoading && prompt.trim()) { scrollToLatest(); onSend(); } }
 
   return <div className={`modern-chat${dragging ? ' is-dragging' : ''}`} onDragEnter={event => { if (!composerLocked && isReferenceDrag(event.dataTransfer)) { event.preventDefault(); dragDepth.current++; setDragging(true); } }} onDragLeave={() => { if (--dragDepth.current <= 0) { dragDepth.current = 0; setDragging(false); } }} onDragOver={event => { if (!composerLocked && acceptsDrop(event.dataTransfer)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }} onDrop={drop}>
     <div className="modern-chat-head"><div className="assistant-avatar"><Bot size={17}/></div><div className="modern-chat-title"><strong title={active?.title}>{active?.title ?? labels.newChat}</strong><small title={model}>{model || labels.modelSetup}</small></div><button type="button" title={`${labels.newChat} (${shortcut}N)`} aria-label={labels.newChat} onClick={onNew}><Plus size={18}/></button><button type="button" title={`${labels.manageChats} (${shortcut}F)`} aria-label={labels.manageChats} onClick={onSessions}><FolderClock size={18}/></button></div>
-    <div className="sr-only" aria-live="polite">{state.chat.at(-1)?.status === 'completed' ? labels.completedReply : state.chat.at(-1)?.status === 'failed' ? labels.interruptedReply : state.chat.at(-1)?.status === 'cancelled' ? labels.stoppedReply : state.chat.at(-1)?.status === 'limited' ? labels.limitReached : ''}{copied ? ' ' + labels.textCopied : ''}</div>
+    <div className="sr-only" aria-live="polite">{lastMessage?.status ? replyStatus[lastMessage.status] : ''}{copied ? ' ' + labels.textCopied : ''}</div>
     <div className="message-log-area">
       <div ref={list} className="modern-messages" role="log" aria-label={labels.history} aria-live="off" onScroll={event => { const element = event.currentTarget; const near = element.scrollHeight - element.scrollTop - element.clientHeight < 64; stick.current = near; setAwayFromBottom(!near); }}>
         <div ref={thread} className="message-thread">
@@ -324,20 +379,19 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
               {message.sessionRef && <span className="message-ref" title={message.sessionRef.title}><Link2 size={12} aria-hidden="true"/><span>{message.sessionRef.title}</span></span>}
               {message.references?.map(reference => <span key={moduleReferenceKey(reference)} className="message-ref" title={reference.description || reference.title}>{reference.usage === 'instructions' ? <BookOpen size={12} aria-hidden="true"/> : <Link2 size={12} aria-hidden="true"/>}<span>{reference.usage === 'instructions' ? labels.instruction + ': ' : ''}{reference.title}</span></span>)}
               {message.role === 'assistant' && message.memory && <MemoryContext snapshot={message.memory}/>}
-              {!!message.toolEvents?.length && <ToolActivity events={message.toolEvents}>{hasOperationDetails(message) && <OperationStatus message={message} sessionId={state.activeSessionId} sending={sending}/>}</ToolActivity>}
-              {!message.toolEvents?.length && hasOperationDetails(message) && <OperationStatus message={message} sessionId={state.activeSessionId} sending={sending}/>}
               {message.reformulationOf && <small className="message-status" title={labels.reformulationHint}>{message.status === 'completed' ? labels.reformulated : labels.reformulation} · {labels.noActions}</small>}
               {message.continuationOf && <small className="message-status" title={labels.continuationHint}>{labels.continuedTask}</small>}
-              <ChatMarkdown text={message.text} messageId={message.id} copied={copied} onCopy={copy}/>
+              <ChatMarkdown text={message.text} messageId={message.id} sessionId={state.activeSessionId} streaming={message.status === 'streaming'} resultReferences={message.role === 'assistant' ? message.resultReferences : undefined} copied={copied} onCopy={copy}/>
               {message.status === 'streaming' && <small className="message-status streaming" role="status"><span aria-hidden="true"/>{message.reformulationOf ? labels.rephrasing : labels.responding}</small>}
               {message.status === 'cancelled' && <small className="message-status">{labels.stopped}</small>}
               {message.status === 'failed' && <small className="message-status failed">{message.error || labels.interrupted}</small>}
               {state.ai?.provider === 'chatgpt' && message.error?.includes('subscription_sharing_usage_limit_exceeded') && <button type="button" className="chatgpt-usage-action" onClick={() => void manageChatGptUsage()}>{labels.manageUsage}</button>}
               {message.error && message.status !== 'failed' && message.status !== 'streaming' && <small className="message-status failed" role="status">{message.error}</small>}
               {message.status === 'limited' && <AgentLimitNotice limit={message.agentRunLimit} onOpen={onAgentSettings}/>}
+              {hasOperationDetails(message) ? <OperationStatus message={message} sessionId={state.activeSessionId} sending={sending} latest={index === messages.length - 1} onContinue={() => onContinue(message.id)}/> : !!message.toolEvents?.length && <ToolActivity events={message.toolEvents}/>}
             </div>
             {message.role === 'user' && <div className="message-actions" role="group" aria-label={labels.messageActions}><button type="button" title={labels.copyMessage} aria-label={labels.copyMessage} onClick={() => void copy(message.id, message.text)}>{copied === message.id ? <Check size={14}/> : <Copy size={14}/>}</button><button type="button" title={labels.editNewHint} aria-label={labels.editNew} disabled={sending} onClick={() => onForkEdit(message.id)}><Pencil size={14}/></button></div>}
-            {message.role === 'assistant' && message.status !== 'streaming' && (message.text || hasPreviousUser(message.id)) && <div className="message-actions" role="group" aria-label={labels.answerActions}>{message.text && <button type="button" title={labels.copyAnswer} aria-label={labels.copyAnswer} onClick={() => void copy(message.id, message.text)}>{copied === message.id ? <Check size={14}/> : <Copy size={14}/>}</button>}{hasPreviousUser(message.id) && <button type="button" title={message.evidence ? labels.rephraseHint : labels.missingEvidence} aria-label={labels.rephrase} disabled={sending} onClick={() => onReformulate(message.id)}><RefreshCw size={14}/></button>}{canContinue(message) && <button type="button" title={labels.continueHint} aria-label={labels.continueTask} disabled={sending} onClick={() => onContinue(message.id)}><Play size={14}/></button>}</div>}
+            {message.role === 'assistant' && message.status !== 'streaming' && (message.text || hasPreviousUser(message.id)) && <div className="message-actions" role="group" aria-label={labels.answerActions}>{message.text && <button type="button" title={labels.copyAnswer} aria-label={labels.copyAnswer} onClick={() => void copy(message.id, message.text)}>{copied === message.id ? <Check size={14}/> : <Copy size={14}/>}</button>}{hasPreviousUser(message.id) && <button type="button" title={message.evidence ? labels.rephraseHint : labels.missingEvidence} aria-label={labels.rephrase} disabled={sending} onClick={() => onReformulate(message.id)}><RefreshCw size={14}/></button>}</div>}
           </div>
         </article>)}
         {!messages.length && <div className="chat-empty"><div className="chat-empty-icon"><Bot size={22}/></div><strong>{labels.greeting}</strong></div>}</div>

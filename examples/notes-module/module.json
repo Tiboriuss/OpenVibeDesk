@@ -1,9 +1,9 @@
 {
   "apiVersion": 1,
-  "hostApi": { "min": 3 },
+  "hostApi": { "min": 4 },
   "id": "sample-notes",
   "title": "Notizen",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Lokale Notizen speichern, suchen und an Chatentwürfe anhängen.",
   "keywords": ["notiz", "notizen", "notes", "merken", "gedanke"],
   "locales": {
@@ -64,7 +64,7 @@
     }
   ],
   "contributions": {
-    "referenceTypes": [{ "id": "note", "title": "Notiz", "snapshotTool": "sample-notes.reference" }],
+    "referenceTypes": [{ "id": "note", "title": "Notiz", "snapshotTool": "sample-notes.reference", "openView": "notes" }],
     "views": [{ "id": "notes", "title": "Notizen", "entry": "notes.html", "icon": "file", "lifecycle": true }],
     "navigation": [{ "id": "notes", "title": "Notizen", "view": "notes", "icon": "file", "order": 55 }],
     "settings": [{ "id": "settings", "title": "Notizen", "description": "Lokaler Speicher und Verwendung des Notizmoduls", "keywords": ["notiz", "notizen", "notes", "speicher", "lokal"], "entry": "settings.html", "icon": "file", "order": 100 }]

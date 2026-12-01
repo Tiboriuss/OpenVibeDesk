@@ -69,8 +69,8 @@ export function moduleViews(modules: ModuleInfo[], openView?: { moduleId: string
   return modules.flatMap(module => {
     const adapter = module.source === 'builtin' ? adapters[module.id] : undefined;
     return (module.manifest?.contributions?.views ?? []).flatMap(view => {
-      // A stopped backend must leave an already open editor available for copying or discarding edits.
-      if (module.status !== 'ready' && !(module.status === 'invalid' && view.lifecycle && openView?.moduleId === module.id && openView.viewId === view.id)) return [];
+      // Keep the same mounted document and its DOM edits while the backend is down.
+      if (module.status !== 'ready' && !(module.status === 'runtime_failed' && view.entry && openView?.moduleId === module.id && openView.viewId === view.id)) return [];
       const Component = view.renderer ? adapter?.views[view.renderer] : typeof ('entry' in view ? view.entry : undefined) === 'string' ? externalView(module.id, view.id, view.lifecycle) : undefined;
       return Component ? [{ ...view, moduleId: module.id, Component }] : [];
     });
@@ -99,7 +99,7 @@ export function moduleSettings(modules: ModuleInfo[], visited?: ReadonlySet<stri
     const adapter = module.source === 'builtin' ? adapters[module.id] : undefined;
     return (module.manifest?.contributions?.settings ?? []).flatMap(item => {
       const categoryId = module.source === 'builtin' ? item.id : `${module.id}:${item.id}`;
-      if (module.status !== 'ready' && !(module.status === 'invalid' && item.lifecycle && visited?.has(categoryId))) return [];
+      if (module.status !== 'ready' && !(module.status === 'runtime_failed' && item.entry && visited?.has(categoryId))) return [];
       const Component = item.renderer ? adapter?.settings[item.renderer] : typeof ('entry' in item ? item.entry : undefined) === 'string' ? externalView(module.id, item.id, item.lifecycle) : undefined;
       return Component ? [{ ...item, moduleId: module.id, categoryId, Component }] : [];
     });

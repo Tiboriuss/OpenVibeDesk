@@ -8,7 +8,7 @@ export type ProviderToolDefinition = { type: 'function'; function: { name: strin
 const MAX_ARGUMENT_LENGTH = 16_000;
 const MAX_SCHEMA_LENGTH = 12_000;
 const discoveryNames = new Set(['find_modules', 'get_module_tools']);
-const resultEnvelopeKeys = new Set(['ok', 'outcome', 'status', 'message', 'error', 'warning', 'retryBlocked', 'hostOperation', 'moduleId', 'untrusted']);
+const resultEnvelopeKeys = new Set(['ok', 'outcome', 'status', 'message', 'error', 'warning', 'retryBlocked', 'hostOperation', 'moduleId', 'untrusted', 'resultLinks']);
 
 const discoveryText = {
   de: {
@@ -121,8 +121,17 @@ function resultJson(value: unknown): string {
   if (serialized.length <= 32_000) return serialized;
   const envelope = bounded && typeof bounded === 'object' && !Array.isArray(bounded) ? Object.fromEntries(['ok', 'outcome', 'status', 'message', 'error', 'warning', 'moduleId', 'untrusted', 'retryBlocked'].filter(key => Object.hasOwn(bounded, key)).map(key => [key, (bounded as Record<string, unknown>)[key]]).filter(([, item]) => item === null || ['string', 'number', 'boolean'].includes(typeof item)).map(([key, item]) => [key, typeof item === 'string' ? item.slice(0, 500) : item])) : {};
   const hostOperation = bounded && typeof bounded === 'object' && !Array.isArray(bounded) ? boundedHostOperation((bounded as Record<string, unknown>).hostOperation) : undefined;
-  const summary = { ...envelope, ...(hostOperation ? { hostOperation } : {}), truncated: true, note: 'Das Ergebnis ist zu groß. Bitte die Abfrage eingrenzen.' };
-  let preview = serialized.slice(0, 8000);
+  const record = bounded && typeof bounded === 'object' && !Array.isArray(bounded) ? bounded as Record<string, unknown> : undefined;
+  const links: unknown[] = [];
+  let linkChars = 0;
+  if (Array.isArray(record?.resultLinks)) for (const link of record.resultLinks) {
+    linkChars += JSON.stringify(link).length;
+    if (linkChars > 6000) break;
+    links.push(link);
+  }
+  const summary = { ...envelope, ...(hostOperation ? { hostOperation } : {}), ...(links.length ? { resultLinks: links } : {}), truncated: true, note: 'Das Ergebnis ist zu groß. Bitte die Abfrage eingrenzen.' };
+  const previewSource = record && Array.isArray(record.resultLinks) ? JSON.stringify({ ...record, resultLinks: undefined }) : serialized;
+  let preview = previewSource.slice(0, 8000);
   while (JSON.stringify({ ...summary, preview }).length > 32_000) preview = preview.slice(0, Math.floor(preview.length / 2));
   return JSON.stringify({ ...summary, preview });
 }

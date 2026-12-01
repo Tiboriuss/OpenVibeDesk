@@ -143,6 +143,21 @@ const api: WorkspaceApi = {
   onModuleAttentionChanged: callback => { const listener = (_event: Electron.IpcRendererEvent, notices: import('../shared/module-attention').ModuleAttention[]) => callback(notices); ipcRenderer.on('modules:attention-changed', listener); return () => ipcRenderer.removeListener('modules:attention-changed', listener); },
   onModulesChanged: callback => { const listener = () => callback(); ipcRenderer.on('modules:changed', listener); return () => ipcRenderer.removeListener('modules:changed', listener); },
   setModuleEnabled: (id, enabled) => ipcRenderer.invoke('modules:set-enabled', id, enabled),
+  restartModule: moduleId => ipcRenderer.invoke('modules:restart', moduleId),
+  onModuleViewTarget: (moduleId, viewId, show) => {
+    let mounted = true;
+    const take = async () => {
+      const request: import('../shared/references').ModuleViewTargetRequest | undefined = await ipcRenderer.invoke('modules:view:take-target', moduleId, viewId);
+      if (!request) return;
+      let opened = false;
+      try { opened = mounted && await show(request); }
+      finally { ipcRenderer.send('modules:view:target-result', request.requestId, opened); }
+    };
+    const available = () => { void take().catch(() => { /* An unloading host document cannot accept a target. */ }); };
+    ipcRenderer.on('modules:view:target-available', available);
+    available();
+    return () => { mounted = false; ipcRenderer.off('modules:view:target-available', available); };
+  },
   onModuleViewClose: (moduleId, viewId, prepare, release) => {
     const key = `${moduleId}:${viewId}`;
     const handler = { prepare, release };
@@ -219,7 +234,7 @@ const api: WorkspaceApi = {
   saveMailPreferences: input => ipcRenderer.invoke('mail:preferences:save', input),
   onMailInboxChanged: callback => { const listener = (_event: Electron.IpcRendererEvent, event: { accountId: string }) => callback(event); ipcRenderer.on('mail:inbox-changed', listener); return () => ipcRenderer.removeListener('mail:inbox-changed', listener); },
   removeMailAccount: id => ipcRenderer.invoke('mail:accounts:remove', id),
-  reportMailView: view => ipcRenderer.send('mail:view-context', view),
+  reportMailView: (view, requestId) => ipcRenderer.send('mail:view-context', view, requestId),
   searchMail: request => ipcRenderer.invoke('mail:search', request),
   onMailSearchResults: callback => { showMailSearch = callback; if (pendingMailSearch) { const results = pendingMailSearch; pendingMailSearch = undefined; callback(results); } return () => { if (showMailSearch === callback) showMailSearch = undefined; }; },
   listMailFolders: accountId => ipcRenderer.invoke('mail:folders:list', accountId),
@@ -261,6 +276,7 @@ const api: WorkspaceApi = {
   getMailReference: id => ipcRenderer.invoke('chat:mail-reference', id),
   sendChat: (text, emailRef, options) => ipcRenderer.invoke('chat:send', text, emailRef, options),
   reformulateChat: (messageId, options) => ipcRenderer.invoke('chat:reformulate', messageId, options),
+  openChatResult: request => ipcRenderer.invoke('chat:open-result', request),
   getChatRun: (messageId, sessionId) => ipcRenderer.invoke('chat:run', messageId, sessionId),
   continueChat: (messageId, options) => ipcRenderer.invoke('chat:continue', messageId, options),
   reconcileChatAction: actionId => ipcRenderer.invoke('chat:action:reconcile', actionId),

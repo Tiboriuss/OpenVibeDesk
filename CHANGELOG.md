@@ -2,6 +2,15 @@
 
 [Repository overview](README.md) · [Documentation](docs/README.md) · [Installer and update guide](docs/releases.md)
 
+## v0.1.15 — 1 December 2026
+
+Mail and Notes search results in Chat now open the exact message or note, including after an app restart. Saved answers keep their original result identities even when two items have the same title.
+
+- Install **Notes 0.5.0** from the public [module catalog](https://github.com/Tiboriuss/OpenVibeDesk-Modules). Update OVD first, then open **Settings → Modules → Module catalog**, load the catalog and install or update **Notizen**. Review and approve the new module code. Existing notes keep their IDs and content. [Add a module source](docs/module-repositories.md#configure-a-source)
+- Mail and Chat can page through older online search results beyond the first 500 matches. Returning to the Mail list restores your reading position. [Mail search](docs/maturation-plan.md#r13-mail-search-lists-and-conversations)
+- A module can attach a reference to an unsent chat draft, protect pending edits when its window closes and reopen a specific record from a saved answer. Settings and Chat can restart a stopped module while keeping open editors. The local Notes example demonstrates draft attachment and close protection. [Module authoring](CONTRIBUTING.md#clickable-chat-results)
+- Chat offers **Check status** for actions with an unknown outcome and **Continue task** for eligible interrupted work. Checking status does not repeat the action. [Task recovery](docs/getting-started.md#continue-an-interrupted-task)
+
 ## v0.1.14 — 26 November 2026
 
 This alpha makes Mail easier to use alongside the Assistant. You can keep Chat visible while you work, review suggested account changes one field at a time and ask the Assistant to open a link from an email.

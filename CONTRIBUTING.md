@@ -96,7 +96,7 @@ Navigation contributions appear in the [OVD-Bar](docs/ovd-bar.md), whose orienta
 
 ### Host API compatibility
 
-`apiVersion: 1` identifies the manifest format. Use the optional `hostApi` field when your module requires a particular host API revision. The development host provides revision **3**. Revision 2 introduced `chats.attach_reference`. Revision 3 adds the [close lifecycle for editable HTML](#protecting-unsaved-edits). A module that only needs the reference action can use the following minimum.
+`apiVersion: 1` identifies the manifest format. Use the optional `hostApi` field when your module requires a particular host API revision. The development host provides revision **4**. Revision 2 introduced `chats.attach_reference`. Revision 3 adds the [close lifecycle for editable HTML](#protecting-unsaved-edits). Revision 4 adds [clickable chat results](#clickable-chat-results). A module that only needs the reference action can use the following minimum.
 
 ```json
 {
@@ -245,6 +245,8 @@ Capture an edit revision when saving, and clear the submitted text only if that 
 
 A separate backend process provides crash isolation, **not an operating-system sandbox**. Approved code runs with the user's normal permissions. Manifest `permissions` do not enforce filesystem or network restrictions; module authors are responsible for those accesses.
 
+When a module process stops unexpectedly, an explicit restart calls `activate` in a fresh process for the same approved package. Keep activation limited to initialization and binding handlers. A restart can happen while an earlier tool's effect is still unknown. Reconstruct state from module-owned storage and use the [recovery hooks](#durable-action-hooks) to inspect outstanding operations. Open views keep their unsaved inputs and can invoke their tools again when activation succeeds. Background subscriptions retain their existing [event delivery and acknowledgement semantics](docs/module-events.md#receiving-and-acknowledging).
+
 The [loader](electron/modules.ts) limits a manifest to 64 KiB and a module to 16 MiB, 200 files, and 12 directory levels. Symbolic links are not allowed.
 
 The [process runtime](electron/module-runtime.ts) currently enforces these bounds:
@@ -313,6 +315,46 @@ Supply resource names and descriptions in the reference metadata. The shared cha
 An explicitly selected `instructions` reference supplies reusable working instructions for the current submitted request, including other selected mail or file context. It does not grant workspace permissions, bypass confirmations or become a system instruction. Ordinary mail, file content and tool results remain source data. Instructions must be readable, complete and nonempty; an unavailable, deleted, disabled or changed module must not silently fall back to a historical instruction snapshot. Historical snapshots remain available as records, but do not automatically apply to later requests. Authors must still provide a targeted reading function for inspecting stored instructions.
 
 `snapshotTool`, `usage` and `ovd:reference` are additions to the current API-1 host contract. Older hosts with strict manifest validation do not accept the new contribution fields; distribute modules using them with a host build containing this reference support.
+
+### Clickable chat results
+
+Use this when a search, list or read tool returns an item that a person can open in its module window. Declare `"hostApi": { "min": 4 }` and set `openView` on the reference type to the ID of an existing view in the same manifest. A result link and an attachment can share the same resource identity. Clicking a result opens the original. Attaching a reference adds context to an unsent message.
+
+```json
+{
+  "referenceTypes": [
+    { "id": "note", "title": "Note", "snapshotTool": "sample-notes.reference", "openView": "notes" }
+  ]
+}
+```
+
+Return a top-level `resultReferences` array alongside your normal tool output. Use the same ID in the ordinary result row and in its reference. The host supplies the owner module ID from the invoked tool. A count can simply return its count.
+
+```json
+{
+  "notes": [{ "id": "38a46d6e-cc60-4b56-8b10-a84257cb3456", "title": "Workshop lift" }],
+  "resultReferences": [
+    { "type": "note", "id": "38a46d6e-cc60-4b56-8b10-a84257cb3456", "title": "Workshop lift", "description": "Bay 2" }
+  ]
+}
+```
+
+Use a durable ID whose meaning survives paging, restart and upgrades. If your backend needs an additional account, store or revision identifier, put it in the optional `locator`. It accepts a flat object of strings, finite numbers and booleans, up to 16 fields and 4,096 serialized characters. Keep credentials and record bodies in their existing stores. The host saves the locator locally and passes it back only to the destination module when opening. It gives the model the display metadata and an opaque Markdown destination in `resultLinks`. Only successful tool results for a declared target can create links. The host keeps up to 50 distinct targets per reply and deduplicates by module, type and resource ID. Page long result sets and use a description to distinguish identical titles. [Field definitions](shared/chat-results.ts)
+
+In a process module, register the message handler when the view loads. When the parent sends `ovd:open-reference` with `requestId` and `reference`, check the sender and your module/type, read by ID, and focus the exact record. Preserve pending edits. Acknowledge **after** it is displayed by posting this message to the parent:
+
+```js
+parent.postMessage({
+  type: 'ovd:open-reference-result',
+  requestId,
+  opened: true,
+  reference: { moduleId, type, id }
+}, '*');
+```
+
+If the source disappeared, its identity changed, or the view could not show it, reply with the same request ID and `opened: false`. Never resolve by title or list position. The host delivers requests to both newly opened and existing windows and checks the acknowledgement against the requested record. The Notes example includes the complete handler. A built-in host adapter registers an opener for its declared type. [Notes view](examples/notes-module/notes.html) · [Built-in reference registry](electron/module-references.ts)
+
+The same saved result is available to the Assistant through `chats.read` and `chats.open_result({sessionId, messageId, key})`. An unlinked tool hit remains accessible from the reply's results. Links without a matching host-issued binding in that reply cannot open a resource.
 
 ### Validate a module
 

@@ -8,9 +8,9 @@ export const settingsText = {
     language: 'Oberflächensprache', system: 'System', textSize: 'Textgröße', large: 'Größer', standard: 'Standard', reset: 'Auf Standard zurücksetzen',
     installed: 'Installierte Module', loading: 'Wird geladen …', loadingModules: 'Module werden geladen …',
     moduleCount: (active: number, all: number) => `${active.toLocaleString('de')} aktiv · ${all.toLocaleString('de')} installiert`,
-    status: { ready: 'Aktiv', disabled: 'Deaktiviert', incompatible: 'Nicht kompatibel', invalid: 'Ungültiges Modul', approval_required: 'Freigabe erforderlich', unsupported: 'Nicht unterstützt' },
+    status: { ready: 'Aktiv', runtime_failed: 'Angehalten', disabled: 'Deaktiviert', incompatible: 'Nicht kompatibel', invalid: 'Ungültiges Modul', approval_required: 'Freigabe erforderlich', unsupported: 'Nicht unterstützt' },
     moduleError: 'Modulfehler', required: 'Pflichtmodul', details: 'Details', unknownVersion: 'Unbekannte Version', bundled: 'Mitgeliefert', additional: 'Zusatzmodul',
-    changing: 'Wird geändert …', disable: 'Deaktivieren', approve: 'Freigeben & aktivieren', enable: 'Aktivieren',
+    changing: 'Wird geändert …', restart: 'Neu starten', restartFailed: 'Das Modul konnte nicht neu gestartet werden.', disable: 'Deaktivieren', approve: 'Freigeben & aktivieren', enable: 'Aktivieren',
     toggleFailed: 'Modulzustand konnte nicht geändert werden.', eventsFailed: 'Die Ereigniszustellung konnte nicht geladen werden.', subscriptionsFailed: 'Ereignis-Abonnements konnten nicht gespeichert werden.'
   },
   en: {
@@ -22,9 +22,9 @@ export const settingsText = {
     language: 'Interface language', system: 'System', textSize: 'Text size', large: 'Larger', standard: 'Standard', reset: 'Reset to default',
     installed: 'Installed modules', loading: 'Loading…', loadingModules: 'Loading modules…',
     moduleCount: (active: number, all: number) => `${active.toLocaleString('en')} active · ${all.toLocaleString('en')} installed`,
-    status: { ready: 'Active', disabled: 'Disabled', incompatible: 'Incompatible', invalid: 'Invalid module', approval_required: 'Approval required', unsupported: 'Unsupported' },
+    status: { ready: 'Active', runtime_failed: 'Stopped', disabled: 'Disabled', incompatible: 'Incompatible', invalid: 'Invalid module', approval_required: 'Approval required', unsupported: 'Unsupported' },
     moduleError: 'Module error', required: 'Required', details: 'Details', unknownVersion: 'Unknown version', bundled: 'Bundled', additional: 'Add-on',
-    changing: 'Updating…', disable: 'Disable', approve: 'Approve and enable', enable: 'Enable',
+    changing: 'Updating…', restart: 'Restart', restartFailed: 'Could not restart the module.', disable: 'Disable', approve: 'Approve and enable', enable: 'Enable',
     toggleFailed: 'Could not change module status.', eventsFailed: 'Could not load event delivery status.', subscriptionsFailed: 'Could not save event subscriptions.'
   }
 };

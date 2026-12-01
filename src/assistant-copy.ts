@@ -104,7 +104,10 @@ export const assistantText = {
     checkStatusHint: "Nur den tatsächlichen Status prüfen; die ursprüngliche Aktion wird nicht erneut ausgeführt",
     checkStatus: "Status prüfen",
     checking: "Status wird geprüft …",
-    uncertainHelp: "Unklare Änderungen bleiben gesperrt, bis das zuständige Modul ihren Status klären kann. Die Statusprüfung wiederholt keine Aktion.",
+    uncertainReply: "Ausgang unklar. Du kannst den Status prüfen.",
+    stillUncertain: "Ausgang weiterhin unklar",
+    checkUnavailable: "Der Ausgang ließ sich nicht klären.",
+    taskLoadFailed: "Der Auftragsstatus konnte nicht geladen werden.",
     refresh: "Statusübersicht aktualisieren",
     memory: "Gedächtnis",
     memoryOne: "Erinnerung",
@@ -251,7 +254,10 @@ export const assistantText = {
     checkStatusHint: "Check the outcome without repeating the original action",
     checkStatus: "Check status",
     checking: "Checking status…",
-    uncertainHelp: "Actions with uncertain outcomes stay blocked until their module confirms the result. Checking status never repeats an action.",
+    uncertainReply: "Outcome uncertain. You can check the status.",
+    stillUncertain: "outcome still uncertain",
+    checkUnavailable: "The outcome could not be verified.",
+    taskLoadFailed: "The task status could not be loaded.",
     refresh: "Refresh status",
     memory: "Memory",
     memoryOne: "memory",
@@ -297,6 +303,8 @@ export const assistantText = {
 
 export const markdownText = {
   de: {
+    results: "Treffer",
+    resultUnavailable: "Das Original konnte nicht geöffnet werden. Prüfe, ob die Quelle und ihr Modul verfügbar sind.",
     unsupported: "Dieses Linkziel wird nicht unterstützt.",
     missingSection: "Der verlinkte Abschnitt ist in dieser Nachricht nicht vorhanden.",
     linkFailed: "Der Link konnte nicht geöffnet werden.",
@@ -315,6 +323,8 @@ export const markdownText = {
     backFootnote: "Zurück zur Fußnotenreferenz",
   },
   en: {
+    results: "Results",
+    resultUnavailable: "The original item could not be opened. Check whether its source and module are available.",
     unsupported: "Unsupported link destination.",
     missingSection: "This message doesn’t contain the linked section.",
     linkFailed: "Couldn’t open the link.",

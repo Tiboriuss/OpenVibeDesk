@@ -1,6 +1,7 @@
 import type { UiLocale } from '../shared/locale';
 
 const de = {
+  resultUnavailable: 'Das Original dieses Treffers lässt sich nicht mehr öffnen.',
   moduleViewUnavailable: 'Diese Modulansicht ist nicht verfügbar. Bitte den Modulstatus prüfen.',
   save: 'Speichern',
   saveModuleEdits: (title: string) => `Änderungen in „${title}“ speichern?`,
@@ -49,6 +50,7 @@ const de = {
 };
 
 const en: typeof de = {
+  resultUnavailable: 'The original item could not be opened.',
   moduleViewUnavailable: 'The module view is unavailable. Check the module status in Settings.',
   save: 'Save',
   saveModuleEdits: (title: string) => `Save changes in “${title}”?`,

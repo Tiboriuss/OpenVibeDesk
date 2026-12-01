@@ -154,6 +154,7 @@ Current bounds are 50 sources, 200 module listings per source, a 2 MiB catalog r
 | A source error with older entries still visible | A refresh failed. Older entries are retained for context, but installation from that source is blocked until it loads successfully. |
 | **Available** | The module is not installed. Choose **Install**, then approve and activate it. |
 | **Installed** / approval required | Files are present but code is awaiting approval. Use **Approve and enable**. |
+| **Stopped** in Installed modules | Restart the approved module from its row or ask Chat to restart it. Open editors keep their unsaved text. [Module recovery](getting-started.md#restart-a-stopped-module) |
 | **Incompatible** | The catalog advertises an unsupported manifest format, or the inspected package requires another host API revision. Compare the required and available revisions in the reason. You can continue using the previously installed version after a rejected update. |
 | **Conflicts with an installed module** | That ID is already local, owned by another source, installed in another folder or modified locally. OVD preserves it instead of overwriting it. Use a distinct ID for a development fork. |
 | Access denied or HTTP 404 | Check the URL, default-branch catalog, token access/expiry and any organization approval. GitHub may also return an access error for a rate limit. |

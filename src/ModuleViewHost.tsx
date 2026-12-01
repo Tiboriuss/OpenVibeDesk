@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { moduleReferenceInputSchema } from '../shared/references';
+import { moduleReferenceInputSchema, type ModuleViewTargetRequest } from '../shared/references';
 import { useUiLocale } from './locale';
 import { formDetail } from './form-feedback';
 import { useModuleViewClose } from './useModuleViewClose';
@@ -25,6 +25,7 @@ export function ModuleViewHost({ moduleId, viewId, title, lifecycle }: { moduleI
   const locale = useUiLocale();
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
+  const [loadedDocument, setLoadedDocument] = useState<HTMLIFrameElement | null>(null);
   const [error, setError] = useState('');
   const closeGuardLoaded = useModuleViewClose(frame, moduleId, viewId, ready && !!lifecycle);
   const currentLocale = useRef(locale);
@@ -36,7 +37,7 @@ export function ModuleViewHost({ moduleId, viewId, title, lifecycle }: { moduleI
   const inFlight = useRef(new Set<string>());
   useEffect(() => {
     let active = true;
-    setReady(false); setError(''); inFlight.current.clear();
+    setReady(false); setLoadedDocument(null); setError(''); inFlight.current.clear();
     void window.workspace.readModuleView(moduleId, viewId).then(() => { if (active) setReady(true); }).catch(reason => { if (active) setError(reason instanceof Error && reason.message ? reason.message : 'load'); });
     return () => { active = false; };
   }, [moduleId, viewId]);
@@ -67,7 +68,27 @@ export function ModuleViewHost({ moduleId, viewId, title, lifecycle }: { moduleI
     window.addEventListener('message', listener);
     return () => { active = false; window.removeEventListener('message', listener); inFlight.current.clear(); };
   }, [moduleId, viewId]);
+  useEffect(() => {
+    if (!loadedDocument || loadedDocument !== frame.current) return;
+    let pending: { request: ModuleViewTargetRequest; resolve(opened: boolean): void } | undefined;
+    function receive(event: MessageEvent) {
+      if (!pending || event.source !== loadedDocument?.contentWindow || event.data?.type !== 'ovd:open-reference-result' || event.data.requestId !== pending.request.requestId) return;
+      const actual = event.data.reference, expected = pending.request.reference;
+      pending.resolve(event.data.opened === true && actual?.moduleId === expected.moduleId && actual.type === expected.type && actual.id === expected.id);
+      pending = undefined;
+    }
+    window.addEventListener('message', receive);
+    const remove = window.workspace.onModuleViewTarget(moduleId, viewId, request => {
+      pending?.resolve(false);
+      if (!loadedDocument.contentWindow || loadedDocument.inert) return Promise.resolve(false);
+      return new Promise(resolve => {
+        pending = { request, resolve };
+        loadedDocument.contentWindow!.postMessage({ type: 'ovd:open-reference', ...request }, '*');
+      });
+    });
+    return () => { remove(); window.removeEventListener('message', receive); pending?.resolve(false); };
+  }, [moduleId, viewId, loadedDocument]);
   if (error) return <div className="module-host-status" role="alert">{error === 'load' ? messages[locale].loadError : formDetail(error, locale)}</div>;
   if (!ready) return <div className="module-host-status" role="status">{messages[locale].loading}</div>;
-  return <iframe className="module-view-host" ref={frame} onLoad={() => { shareLocale(); closeGuardLoaded.current?.(); }} title={title} sandbox="allow-scripts" referrerPolicy="no-referrer" src={`ovd-module://view/${encodeURIComponent(moduleId)}/${encodeURIComponent(viewId)}`} />;
+  return <iframe className="module-view-host" ref={frame} onLoad={event => { shareLocale(); closeGuardLoaded.current?.(); setLoadedDocument(event.currentTarget); }} title={title} sandbox="allow-scripts" referrerPolicy="no-referrer" src={`ovd-module://view/${encodeURIComponent(moduleId)}/${encodeURIComponent(viewId)}`} />;
 }

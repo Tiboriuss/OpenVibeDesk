@@ -71,7 +71,9 @@ export class WorkspaceViewProjector {
     if (active) {
       // References need identity/title, never the other conversations' contents.
       value.sessions = state.sessions.map(session => ({ id: session.id, title: sessionTitle(session, locale), createdAt: session.createdAt, updatedAt: session.updatedAt, historyStart: session.historyStart, messages: EMPTY }));
-      value.chat = active.messages.slice(this.start);
+      value.chat = active.messages.slice(this.start).map(message => message.resultReferences?.length
+        ? { ...message, resultReferences: message.resultReferences.map(({ locator: _hostOnly, ...result }) => result) }
+        : message);
       value.ai = state.ai;
       value.presentation = { ...value.presentation, chatStart: this.start, chatTotal: active.messages.length,
         chatHasEarlierUser: active.messages.slice(active.historyStart, this.start).some(message => message.role === 'user'),

@@ -10,7 +10,7 @@ export type ModuleIcon = 'mail' | 'file' | 'folder' | 'chat' | 'settings' | 'cal
 export interface ModuleViewContribution { id: string; title: string; renderer?: string; entry?: string; lifecycle?: true; icon?: ModuleIcon; order?: number; }
 export interface ModuleNavigationContribution { id: string; title: string; view: string; icon?: ModuleIcon; order?: number; }
 export interface ModuleSettingsContribution { id: string; title: string; description?: string; keywords?: string[]; renderer?: string; entry?: string; lifecycle?: true; icon?: ModuleIcon; order?: number; }
-export interface ModuleReferenceContribution { id: string; title: string; snapshotTool?: string; usage?: 'context' | 'instructions'; }
+export interface ModuleReferenceContribution { id: string; title: string; snapshotTool?: string; openView?: string; usage?: 'context' | 'instructions'; }
 /** The declared function retrieves context only; it must never learn or mutate data. */
 export interface ModuleMemoryContribution { retrieveTool: string; }
 export interface ModuleEventContribution { subscriptions: string[]; publications: string[]; }
@@ -26,7 +26,7 @@ export interface ModuleLocaleCatalog {
   tools?: Record<string, { label?: string; description?: string; keywords?: string[] }>;
 }
 /** Additive host contract revision, independent of the manifest format and app release. */
-export const MODULE_HOST_API_VERSION = 3;
+export const MODULE_HOST_API_VERSION = 4;
 export type ModuleViewCloseAction = 'inspect' | 'save';
 export type ModuleViewCloseStatus = 'clean' | 'dirty' | 'failed' | 'unmounted';
 export interface ModuleHostApiRange { min: number; max?: number; }
@@ -53,7 +53,7 @@ export interface ModuleManifest {
     events?: ModuleEventContribution;
   };
 }
-export type ModuleStatus = 'ready' | 'disabled' | 'incompatible' | 'invalid' | 'approval_required' | 'unsupported';
+export type ModuleStatus = 'ready' | 'runtime_failed' | 'disabled' | 'incompatible' | 'invalid' | 'approval_required' | 'unsupported';
 export interface ModuleInfo extends ModuleSummary {
   version: string;
   apiVersion: number;

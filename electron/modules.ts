@@ -1,7 +1,7 @@
 import { moduleEventTopicSchema } from '../shared/module-events';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { defaultUiLocale, type UiLocale } from '../shared/locale';
 import { MODULE_HOST_API_VERSION, type ModuleHostApiRange, type ModuleInfo, type ModuleListing, type ModuleManifest, type ModuleQuery, type ModuleSummary } from '../shared/modules';
@@ -63,7 +63,7 @@ export const moduleManifestSchema = z.object({
   runtime: z.discriminatedUnion('type', [z.object({ type: z.literal('host-adapter'), adapter: localId }).strict(), z.object({ type: z.literal('process'), entry: relativeEntry }).strict()]),
   tools: z.array(tool).max(64).optional(),
   locales: z.record(languageTag, localeCatalog).optional(),
-  contributions: z.object({ views: z.array(view).max(20).default([]), navigation: z.array(z.object({ id: localId, title: text(120), view: localId, icon: icon.optional(), order: z.number().int().min(-1000).max(1000).optional() }).strict()).max(20).default([]), settings: z.array(settings).max(20).default([]), referenceTypes: z.array(z.object({ id: localId, title: text(120), snapshotTool: capabilityName.optional(), usage: z.enum(['context', 'instructions']).optional() }).strict()).max(20).optional(), memory: z.object({ retrieveTool: capabilityName }).strict().optional(), events: z.object({ subscriptions: z.array(moduleEventTopicSchema).max(20).default([]), publications: z.array(moduleEventTopicSchema).max(20).default([]) }).strict().optional() }).strict().default({ views: [], navigation: [], settings: [] })
+  contributions: z.object({ views: z.array(view).max(20).default([]), navigation: z.array(z.object({ id: localId, title: text(120), view: localId, icon: icon.optional(), order: z.number().int().min(-1000).max(1000).optional() }).strict()).max(20).default([]), settings: z.array(settings).max(20).default([]), referenceTypes: z.array(z.object({ id: localId, title: text(120), snapshotTool: capabilityName.optional(), openView: localId.optional(), usage: z.enum(['context', 'instructions']).optional() }).strict()).max(20).optional(), memory: z.object({ retrieveTool: capabilityName }).strict().optional(), events: z.object({ subscriptions: z.array(moduleEventTopicSchema).max(20).default([]), publications: z.array(moduleEventTopicSchema).max(20).default([]) }).strict().optional() }).strict().default({ views: [], navigation: [], settings: [] })
 }).strict();
 
 export interface ModuleDiscoveryOptions {
@@ -74,7 +74,7 @@ export interface ModuleDiscoveryOptions {
   disabledIds?: ReadonlySet<string>;
 }
 /** Host-only runtime metadata. Never forward rootPath or entryPath to model context. */
-export interface ModuleRuntimeRecord { module: ModuleInfo; rootPath: string; fingerprint: string; entryPath?: string; viewPaths: Readonly<Record<string, string>>; settingsPaths: Readonly<Record<string, string>>; }
+export interface ModuleRuntimeRecord { module: ModuleInfo; failureId?: string; rootPath: string; fingerprint: string; entryPath?: string; viewPaths: Readonly<Record<string, string>>; settingsPaths: Readonly<Record<string, string>>; }
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const fold = (value: string) => value.normalize('NFKC').toLocaleLowerCase('de-DE');
 const querySchema = z.object({ query: z.string().trim().max(200).optional(), offset: z.number().int().min(0).max(1000).optional(), limit: z.number().int().min(1).max(20).optional() }).strict();
@@ -124,6 +124,7 @@ function validateContributions(manifest: ModuleManifest): void {
   if (sets.some(values => new Set(values).size !== values.length)) throw new Error('Das Modul enthält doppelte IDs oder Funktionen.');
   const views = new Set(manifest.contributions.views.map(item => item.id));
   if (manifest.contributions.navigation.some(item => !views.has(item.view))) throw new Error('Ein Moduleintrag verweist auf eine unbekannte Ansicht.');
+  if (manifest.contributions.referenceTypes?.some(item => item.openView && !views.has(item.openView))) throw new Error('Das Referenzziel muss eine Ansicht desselben Moduls sein.');
   for (const locale of Object.values(manifest.locales ?? {})) {
     for (const kind of ['views', 'navigation', 'settings', 'referenceTypes'] as const) {
       if (Object.keys(locale[kind] ?? {}).some(id => !manifest.contributions[kind]?.some(item => item.id === id))) throw new Error('Der Sprachkatalog verweist auf einen unbekannten Moduleintrag.');
@@ -255,6 +256,12 @@ export class ModuleRegistry {
     return { modules: available.slice(offset, offset + limit).map(item => item.summary), hasMore, ...(hasMore ? { nextOffset: offset + limit } : {}) };
   }
   getModule(id: string): ModuleInfo | undefined { const found = this.records.get(id)?.module; return found ? copy(found) : undefined; }
+  getReferenceView(id: string, type: string) {
+    const record = this.records.get(id), manifest = record?.module.manifest;
+    if (record?.module.status !== 'ready' || !manifest) return;
+    const viewId = manifest.contributions.referenceTypes?.find(item => item.id === type)?.openView;
+    if (viewId) return { viewId, runtime: manifest.runtime.type, fingerprint: record.fingerprint };
+  }
   getModuleCapabilityNames(id: string): string[] { const found = this.records.get(id)?.module; if (!found || found.status !== 'ready') throw new Error('Das Modul ist nicht verfügbar oder noch nicht freigegeben.'); return [...(found.manifest?.capabilities ?? [])]; }
   ownerOf(capability: string): ModuleInfo | undefined { const id = this.capabilityOwners.get(capability); return id ? this.getModule(id) : undefined; }
   getRuntimeRecord(id: string): ModuleRuntimeRecord | undefined { const found = this.records.get(id); return found ? { ...found, module: copy(found.module), viewPaths: { ...found.viewPaths }, settingsPaths: { ...found.settingsPaths } } : undefined; }
@@ -306,8 +313,8 @@ export class ModuleRegistry {
   disable(id: string, reason = 'Das Modul ist deaktiviert.'): void {
     const record = this.records.get(id); if (!record) return;
     if (record.module.required) throw new Error('Das Pflichtmodul kann nicht deaktiviert werden.');
-    if (!['ready', 'approval_required', 'disabled', 'invalid'].includes(record.module.status)) throw new Error('Dieses inkompatible Modul kann nicht aktiviert oder deaktiviert werden.');
-    record.module.status = 'disabled'; record.module.reason = reason.slice(0, 500);
+    if (!['ready', 'approval_required', 'disabled', 'invalid', 'runtime_failed'].includes(record.module.status)) throw new Error('Dieses inkompatible Modul kann nicht aktiviert oder deaktiviert werden.');
+    delete record.failureId; record.module.status = 'disabled'; record.module.reason = reason.slice(0, 500);
   }
   enable(id: string): ModuleInfo {
     const record = this.records.get(id);
@@ -317,6 +324,20 @@ export class ModuleRegistry {
     if (processModule) record.module.reason = 'Die Ausführung benötigt eine ausdrückliche Freigabe.';
     else delete record.module.reason;
     return copy(record.module);
+  }
+  runtimeFailed(id: string, reason: string): void {
+    const record = this.records.get(id);
+    if (record?.module.manifest?.runtime.type !== 'process' || !['ready', 'runtime_failed'].includes(record.module.status)) return;
+    record.failureId = randomUUID();
+    record.module.status = 'runtime_failed';
+    record.module.reason = reason.slice(0, 500);
+  }
+  runtimeRecovered(id: string, failureId: string): void {
+    const record = this.records.get(id);
+    if (record?.module.status !== 'runtime_failed' || record.failureId !== failureId) throw new Error('Der Zustand des Modulprozesses hat sich inzwischen geändert.');
+    record.module.status = 'ready';
+    delete record.module.reason;
+    delete record.failureId;
   }
   fail(id: string, reason: string): void { const record = this.records.get(id); if (record?.module.manifest) { record.module.status = 'invalid'; record.module.reason = reason.slice(0, 500); } }
 }

@@ -4,6 +4,9 @@ const resourceId = z.string().min(1).max(128);
 export const MAX_MODULE_REFERENCES = 5;
 export const moduleReferenceInputSchema = z.object({ moduleId: resourceId, type: z.string().min(1).max(80), id: resourceId }).strict();
 export type ModuleReferenceInput = z.infer<typeof moduleReferenceInputSchema>;
+/** Only a result recorded by its owner can supply additional location data. */
+export type ModuleResultTarget = ModuleReferenceInput & { locator?: Record<string, string | number | boolean> };
+export interface ModuleViewTargetRequest { requestId: string; reference: ModuleResultTarget; }
 export const moduleReferenceSummarySchema = moduleReferenceInputSchema.extend({
   title: z.string().max(300), description: z.string().max(500).optional(), mediaType: z.string().max(160).optional(),
   /** Assigned by the host from the approved contribution, never by a drag payload. */

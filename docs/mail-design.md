@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [Architecture](architecture.md) · [Settings design](settings-design.md) · [Brand guide](brand.md) · [Building modules](../CONTRIBUTING.md#building-modules)
 
-> The table below records the v0.1.14 feature set. The numbered sections cover implementation details and the target design. For instructions, see the [Mail account and reader guide](getting-started.md#add-a-mail-account).
+> The table below records the v0.1.15 feature set. The numbered sections cover implementation details and the target design. For instructions, see the [Mail account and reader guide](getting-started.md#add-a-mail-account).
 
 The Mail module should feel like a complete everyday email application: **connect accounts, read and organize messages, compose email, and reliably recover drafts**. Its interface stays clear and belongs within OpenVibeDesk.
 
@@ -17,7 +17,7 @@ The initial protocol foundation is **IMAP for reading and synchronization** and 
 | Organizing | Server folder browsing and local view filters. | Stars/flags, move/archive/trash/restore/delete actions, folder editing and a unified inbox. |
 | Composing | Separate plain-text draft window, account selection, To/CC/BCC, attachments, per-account signatures and a reply to the sender or `Reply-To`. | Recipient chips, reply-all, forwarding and rich-text composition. |
 | Sending | SMTP, confirmed manual send, separate Sent-copy filing/reconciliation and protection against repeating accepted or uncertain sends. | Complete delivery-state handling and wider provider synchronization. |
-| Search and storage | Paged server search in Mail and Chat, shared query and count filters, local drafts and source-bound chat snapshots. [Online paging and return navigation](maturation-plan.md#r13-mail-search-lists-and-conversations) work in the development checkout. | Threaded conversations, offline search and synchronization. |
+| Search and storage | Paged server search in Mail and Chat, shared query and count filters, local drafts and source-bound chat snapshots. [Online paging and return navigation](maturation-plan.md#r13-mail-search-lists-and-conversations) are available in v0.1.15. | Threaded conversations, offline search and synchronization. |
 | Assistant | Find and count mail, read paged text, list and open links from HTML previews, prepare and send drafts, suggest account settings, and attach mail references to Chat. | Every future Mail feature must expose the same validated assistant access when implemented. |
 
 Implementation entry points are the [Mail frontend](../modules/ovd-mail/frontend/), [module backend](../modules/ovd-mail/backend/index.ts), [capability definitions](../modules/ovd-mail/backend/capabilities.ts) and [shared query contract](../shared/mail-query.ts). Source paths below refer to implementation, not a proposal to translate existing UI labels.

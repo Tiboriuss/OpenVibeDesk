@@ -23,6 +23,7 @@ export interface ChatHistoryPart {
   messageComplete: boolean;
   emailReference?: { id: string; subject?: string };
   chatReference?: { sessionId: string; title: string };
+  resultLinks?: { key: string; title: string }[];
   moduleReferences?: { moduleId: string; type: string; id: string; title: string }[];
 }
 export interface ChatHistoryPage {

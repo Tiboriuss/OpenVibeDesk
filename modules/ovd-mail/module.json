@@ -206,7 +206,8 @@
     "referenceTypes": [
       {
         "id": "email",
-        "title": "E-Mail"
+        "title": "E-Mail",
+        "openView": "mail"
       }
     ]
   }

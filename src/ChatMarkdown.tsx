@@ -4,11 +4,12 @@ import ReactMarkdown, { type Components, type UrlTransform } from 'react-markdow
 import remarkGfm from 'remark-gfm';
 import { getExternalChatUrl } from '../shared/chat-links';
 import { useUiLocale } from './locale';
+import { isResultHref, resultHref, type ChatResultReference } from '../shared/chat-results';
 import { markdownText } from './assistant-copy';
 import './chat-markdown.css';
 
-type LinkError = { kind: 'missingSection' } | { kind: 'linkFailed'; href: string };
-type MarkdownControls = { prefix: string; copied?: string; onCopy(id: string, text: string): Promise<void>; onLinkError(error?: LinkError): void };
+type LinkError = { kind: 'missingSection' | 'resultUnavailable' } | { kind: 'linkFailed'; href: string };
+type MarkdownControls = { prefix: string; results: ReadonlyMap<string, ChatResultReference>; openResult(key: string): Promise<void>; copied?: string; onCopy(id: string, text: string): Promise<void>; onLinkError(error?: LinkError): void };
 const MarkdownContext = createContext<MarkdownControls | null>(null);
 
 // Only generated Markdown nodes reach this tree; raw HTML is never parsed.
@@ -40,7 +41,7 @@ function namespaceAnchors({ prefix }: { prefix: string }) {
 }
 
 const transformUrl: UrlTransform = (url, key) => {
-  if (key === 'href' && url.startsWith('#')) return url;
+  if (key === 'href' && (url.startsWith('#') || isResultHref(url))) return url;
   const external = getExternalChatUrl(url);
   return key === 'src' && !/^https?:/i.test(external ?? '') ? undefined : external ?? undefined;
 };
@@ -49,6 +50,16 @@ function MarkdownLink({ href, children, node: _node, ...props }: React.Component
   const labels = markdownText[useUiLocale()];
   const controls = useContext(MarkdownContext);
   if (!href) return <span title={labels.unsupported}>{children}</span>;
+  if (isResultHref(href)) {
+    const result = controls?.results.get(href);
+    if (!result || !controls) return <span>{children}</span>;
+    const openResult = (event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.type === 'auxclick' && event.button !== 1) return;
+      event.preventDefault();
+      void controls.openResult(result.key);
+    };
+    return <a href={href} aria-description={result.description} title={result.description || result.title} onClick={openResult} onAuxClick={openResult}>{result.title}</a>;
+  }
   const local = href.startsWith('#');
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.type === 'auxclick' && event.button !== 1) return;
@@ -99,9 +110,55 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 const components: Components = { a: MarkdownLink, img: MarkdownImage, pre: MarkdownCode, table: MarkdownTable };
 const remarkPlugins = [remarkGfm];
 
-export function ChatMarkdown({ text, messageId, copied, onCopy }: { text: string; messageId: string; copied?: string; onCopy(id: string, text: string): Promise<void> }) {
+// Inspect parsed anchors so examples in code blocks never hide an actual result.
+function showUnlinkedResults({ results, label, streaming }: { results: ReadonlyMap<string, ChatResultReference>; label: string; streaming: boolean }) {
+  return (tree: MarkdownNode) => {
+    if (streaming || !results.size) return;
+    const remaining = new Map(results);
+    function visit(node: MarkdownNode) {
+      if (node.tagName === 'a' && typeof node.properties?.href === 'string') remaining.delete(node.properties.href);
+      node.children?.forEach(visit);
+    }
+    visit(tree);
+    if (!remaining.size) return;
+    const text = (value: string): MarkdownNode => ({ type: 'text', value });
+    const element = (tagName: string, children: MarkdownNode[], properties: Record<string, unknown> = {}): MarkdownNode => ({ type: 'element', tagName, children, properties });
+    const rows = [...remaining].map(([href, result]) => element('li', [
+      element('a', [text(result.title)], { href }),
+      ...(result.description ? [text(' · ' + result.description)] : [])
+    ]));
+    const list = element('ul', rows, { className: ['chat-result-list'] });
+    tree.children?.push(rows.length === 1 ? list : element('details', [
+      element('summary', [text(`${label} (${rows.length})`)]), list
+    ], { className: ['chat-result-collection'] }));
+  };
+}
+
+export function ChatMarkdown({ text, messageId, sessionId, resultReferences, streaming, copied, onCopy }: { text: string; messageId: string; sessionId: string; resultReferences?: ChatResultReference[]; streaming: boolean; copied?: string; onCopy(id: string, text: string): Promise<void> }) {
   const labels = markdownText[useUiLocale()];
   const [linkError, setLinkError] = useState<LinkError>();
+  const results = new Map(resultReferences?.map(item => [resultHref(item.key), item]));
+  async function openResult(key: string) {
+    setLinkError(undefined);
+    try { await window.workspace.openChatResult({ sessionId, messageId, key }); }
+    catch { setLinkError({ kind: 'resultUnavailable' }); }
+  }
   const prefix = `chat-${encodeURIComponent(messageId)}-`;
-  return <MarkdownContext.Provider value={{ prefix, copied, onCopy, onLinkError: setLinkError }}><div className="message-text chat-markdown"><ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={[[namespaceAnchors, { prefix }]]} remarkRehypeOptions={{ footnoteLabel: labels.footnotes, footnoteBackLabel: (index, count) => `${labels.backFootnote} ${index + 1}${count > 1 ? `-${count}` : ''}` }} urlTransform={transformUrl} components={components}>{text}</ReactMarkdown>{linkError && <div className="markdown-link-error" role="alert">{labels[linkError.kind]}{linkError.kind === 'linkFailed' && ` ${linkError.href}`}</div>}</div></MarkdownContext.Provider>;
+  return <MarkdownContext.Provider value={{ prefix, copied, results, openResult, onCopy, onLinkError: setLinkError }}>
+    <div className="message-text chat-markdown">
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={[[namespaceAnchors, { prefix }], [showUnlinkedResults, { results, label: labels.results, streaming }]]}
+        remarkRehypeOptions={{
+          footnoteLabel: labels.footnotes,
+          footnoteBackLabel: (index, count) => `${labels.backFootnote} ${index + 1}${count > 1 ? `-${count}` : ''}`
+        }}
+        urlTransform={transformUrl}
+        components={components}
+      >{text}</ReactMarkdown>
+      {linkError && <div className="markdown-link-error" role="alert">
+        {labels[linkError.kind]}{linkError.kind === 'linkFailed' && ` ${linkError.href}`}
+      </div>}
+    </div>
+  </MarkdownContext.Provider>;
 }

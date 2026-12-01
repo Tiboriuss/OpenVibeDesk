@@ -13,14 +13,14 @@ const ARGUMENT_BYTES = 16 * 1024;
 const RESULT_BYTES = 32 * 1024;
 const MAX_PENDING = 16;
 type PendingCall = { resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; removeAbort(): void; cancelled: boolean; event?: boolean };
-type Runtime = { fingerprint: string; record: ModuleRuntimeRecord; child?: UtilityProcess; ready: Promise<void>; resolveReady(): void; rejectReady(error: Error): void; startupTimer: NodeJS.Timeout; pending: Map<string, PendingCall>; started: boolean; stopped: boolean; publications: number };
+type Runtime = { fingerprint: string; record: ModuleRuntimeRecord; child?: UtilityProcess; exited?: Promise<void>; ready: Promise<void>; resolveReady(): void; rejectReady(error: Error): void; startupTimer: NodeJS.Timeout; pending: Map<string, PendingCall>; started: boolean; stopped: boolean; publications: number };
 
 export interface ModuleRuntimeOptions {
   dataRoot: string;
   onFailure?(moduleId: string, reason: string): void;
   onAttention?(moduleId: string, notice: ModuleAttentionInput): void;
   onAttentionClear?(moduleId: string, key: string): void;
-  onPublishEvent?(moduleId: string, fingerprint: string, event: ModuleEvent): Promise<void>;
+  onPublishEvent?(moduleId: string, fingerprint: string, event: ModuleEvent, isCurrent: () => boolean): Promise<void>;
 }
 
 function abortError(): Error { return new DOMException('Abgebrochen', 'AbortError'); }
@@ -40,14 +40,15 @@ function encodeArguments(value: unknown): string {
  */
 export class ModuleRuntimeManager {
   private readonly runtimes = new Map<string, Runtime>();
+  private readonly exiting = new Map<string, Promise<void>>();
   private disposed = false;
 
   constructor(private readonly options: ModuleRuntimeOptions) {}
 
-  start(record: ModuleRuntimeRecord): Promise<void> {
+  start(record: ModuleRuntimeRecord, recovery?: { authorize(): Promise<void> }): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('Die Modullaufzeit wurde beendet.'));
     const { module } = record;
-    if (module.status !== 'ready' || module.manifest?.runtime.type !== 'process' || !record.entryPath) return Promise.reject(new Error('Dieses Prozessmodul ist nicht freigegeben.'));
+    if (module.status !== (recovery ? 'runtime_failed' : 'ready') || module.manifest?.runtime.type !== 'process' || !record.entryPath) return Promise.reject(new Error('Dieses Prozessmodul ist nicht freigegeben.'));
     const existing = this.runtimes.get(module.id);
     if (existing?.fingerprint === record.fingerprint) return existing.ready;
     if (existing) this.stop(module.id);
@@ -56,13 +57,14 @@ export class ModuleRuntimeManager {
     const runtime: Runtime = { fingerprint: record.fingerprint, record, ready, resolveReady, rejectReady, pending: new Map(), started: false, stopped: false, publications: 0,
       startupTimer: setTimeout(() => this.fail(runtime, 'Das Modul hat nicht innerhalb von 10 Sekunden gestartet.'), STARTUP_TIMEOUT_MS) };
     this.runtimes.set(module.id, runtime);
-    void this.launch(runtime);
+    void this.launch(runtime, recovery);
     return ready;
   }
 
-  private async launch(runtime: Runtime): Promise<void> {
+  private async launch(runtime: Runtime, recovery?: { authorize(): Promise<void> }): Promise<void> {
     try {
       const dataDirectory = path.join(this.options.dataRoot, runtime.record.module.id);
+      await this.waitForExit(runtime.record.module.id);
       await fs.mkdir(dataDirectory, { recursive: true, mode: 0o700 });
       if (runtime.stopped) return;
       // Do not pass arbitrary application environment secrets or NODE_OPTIONS.
@@ -70,10 +72,17 @@ export class ModuleRuntimeManager {
       for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'LANG', 'LC_ALL', 'TZ']) if (process.env[key] !== undefined) env[key] = process.env[key]!;
       const child = utilityProcess.fork(path.join(__dirname, 'module-worker.js'), [], { cwd: runtime.record.rootPath, env, execArgv: [], stdio: 'ignore', serviceName: `OVD module: ${runtime.record.module.id}` });
       runtime.child = child;
+      runtime.exited = new Promise(resolve => child.once('exit', () => resolve()));
       child.on('message', message => this.receive(runtime, message));
       child.on('error', () => this.fail(runtime, 'Der Modulprozess ist fehlgeschlagen.'));
       child.on('exit', () => { if (!runtime.stopped) this.fail(runtime, 'Der Modulprozess wurde unerwartet beendet.'); });
-      child.once('spawn', () => {
+      child.once('spawn', async () => {
+        // Only the host bootstrap has loaded. Check approval after the old PID exits
+        // and immediately before handing the new worker any third-party entry path.
+        if (recovery) {
+          try { await recovery.authorize(); }
+          catch (error) { this.terminate(runtime, error instanceof Error ? error : new Error('Der Modulneustart wurde abgebrochen.'), true); return; }
+        }
         if (runtime.stopped) { child.kill(); return; }
         try { child.postMessage({ type: 'initialize', moduleId: runtime.record.module.id, entryPath: runtime.record.entryPath, dataDirectory, tools: runtime.record.module.manifest!.tools!.map(tool => tool.name), subscriptions: runtime.record.module.manifest!.contributions.events?.subscriptions ?? [], publications: runtime.record.module.manifest!.contributions.events?.publications ?? [] }); }
         catch { this.fail(runtime, 'Das Modul konnte nicht initialisiert werden.'); }
@@ -92,12 +101,12 @@ export class ModuleRuntimeManager {
       const event = moduleEventSchema.safeParse(message.event);
       if (!event.success || Object.keys(message).some(key => !['type', 'requestId', 'event'].includes(key)) || event.data.source.moduleId !== runtime.record.module.id || !runtime.record.module.manifest!.contributions.events?.publications.includes(event.data.type) || [...runtime.pending.values()].some(call => call.event) || runtime.publications >= 4 || this.runtimes.get(runtime.record.module.id) !== runtime || !this.options.onPublishEvent) { reply(false); return; }
       runtime.publications++;
-      void this.options.onPublishEvent(runtime.record.module.id, runtime.fingerprint, event.data).then(() => reply(true), () => reply(false)).finally(() => { runtime.publications--; });
+      void this.options.onPublishEvent(runtime.record.module.id, runtime.fingerprint, event.data, () => !runtime.stopped && this.runtimes.get(runtime.record.module.id) === runtime).then(() => reply(true), () => reply(false)).finally(() => { runtime.publications--; });
       return;
     }
     if (message.type === 'attention' || message.type === 'attention-clear') {
       // The child cannot choose another module's ID; old/retired runtimes cannot publish.
-      if (this.runtimes.get(runtime.record.module.id) !== runtime || runtime.record.module.status !== 'ready') return;
+      if (this.runtimes.get(runtime.record.module.id) !== runtime) return;
       if (message.type === 'attention') {
         const notice = moduleAttentionInputSchema.safeParse(message.notice);
         if (!notice.success || Object.keys(message).some(key => !['type', 'notice'].includes(key))) { this.fail(runtime, 'Das Modul hat einen ungültigen Hinweis geliefert.'); return; }
@@ -195,6 +204,12 @@ export class ModuleRuntimeManager {
     clearTimeout(runtime.startupTimer); runtime.rejectReady(error);
     for (const call of runtime.pending.values()) { clearTimeout(call.timer); call.removeAbort(); call.reject(error); }
     runtime.pending.clear();
+    if (runtime.exited) {
+      // A killed worker can still be exiting after all pending RPCs have been rejected.
+      const id = runtime.record.module.id, exited = runtime.exited;
+      this.exiting.set(id, exited);
+      void exited.then(() => { if (this.exiting.get(id) === exited) this.exiting.delete(id); });
+    }
     if (immediate) { runtime.child?.kill(); return; }
     try { runtime.child?.postMessage({ type: 'dispose' }); } catch { /* Already exited. */ }
     const child = runtime.child;
@@ -203,15 +218,17 @@ export class ModuleRuntimeManager {
 
   /** Cancelled calls remain busy until the worker acknowledges completion or exits. */
   isBusy(moduleId: string): boolean { const runtime = this.runtimes.get(moduleId); return !!runtime && (!runtime.started || runtime.pending.size > 0); }
-  async stopAndWait(moduleId: string): Promise<void> {
-    const runtime = this.runtimes.get(moduleId), child = runtime?.child;
-    if (!runtime || !child) { this.stop(moduleId); return; }
+  private async waitForExit(moduleId: string): Promise<void> {
+    const exited = this.exiting.get(moduleId);
+    if (!exited) return;
     await new Promise<void>((resolve, reject) => {
-      const finished = () => { clearTimeout(timer); resolve(); };
-      const timer = setTimeout(() => { child.removeListener('exit', finished); child.kill(); reject(new Error('Der bisherige Modulprozess konnte nicht sicher beendet werden. Bitte OVD neu starten.')); }, 2000);
-      child.once('exit', finished);
-      this.stop(moduleId);
+      const timer = setTimeout(() => reject(new Error('Der bisherige Modulprozess konnte nicht sicher beendet werden. Bitte OVD neu starten.')), 2000);
+      void exited.then(() => { clearTimeout(timer); resolve(); });
     });
+  }
+  async stopAndWait(moduleId: string): Promise<void> {
+    this.stop(moduleId);
+    await this.waitForExit(moduleId);
   }
   stop(moduleId: string): void { const runtime = this.runtimes.get(moduleId); if (runtime) this.terminate(runtime, new Error('Das Modul wurde beendet.'), false); }
   dispose(): void { this.disposed = true; for (const id of [...this.runtimes.keys()]) this.stop(id); }

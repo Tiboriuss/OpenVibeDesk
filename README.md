@@ -12,7 +12,7 @@ This is an early, single-user **alpha**. Releases include installers for **macOS
 
 [Project goal](#who-we-are-building-this-for) · [Screenshots](#a-look-inside) · [Add modules](#modules-and-a-small-ai-context) · [Download](#download-and-install) · [Getting started](docs/getting-started.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [Maturation plan](docs/maturation-plan.md)
 
-**Alpha v0.1.14** adds a pin for the Assistant window, field-by-field review of suggested Mail settings and a narrow-window mail reader. If you already use MCP, review your tools once after upgrading from v0.1.13 or earlier. [Release notes](CHANGELOG.md#v0114--26-november-2026) · [Review MCP tools](modules/ovd-mcp/README.md#reviewing-tool-changes)
+**Alpha v0.1.15** opens Mail and Notes search results directly from a saved chat. Install **Notes 0.5.0** from the module catalog to try it. [Release notes](CHANGELOG.md#v0115--1-december-2026) · [Add a module source](docs/module-repositories.md)
 
 ## Who we are building this for
 
@@ -159,7 +159,7 @@ The [maturation plan](docs/maturation-plan.md) prioritizes the existing Assistan
 | --- | --- | --- |
 | First | Trustworthy existing workflows | Chat drafts survive a restart. The host now detects damaged workspace data before opening a session and offers [startup recovery](docs/getting-started.md#if-the-workspace-cannot-open). The host checks the Mail reader, microphone access and Settings callers. Checks on the remaining desktop APIs and packaged apps are in progress. |
 | Foundation | Display language, storage and module lifecycle | Build on the [shared interface language](docs/getting-started.md#choose-the-interface-language) as more workflows gain English and German labels. Other priorities include storage migrations, backup/restore, and module and MCP compatibility. |
-| Daily use | Mail and the other bundled modules | In the development checkout, Mail and Chat can reach older search results across pages. Mail remembers your place when you return to the list. Everyday mail actions, synchronization and composition are on the roadmap. |
+| Daily use | Mail and the other bundled modules | Mail and Chat can reach older search results across pages. Mail remembers your place when you return to the list. Everyday mail actions, synchronization and composition are on the roadmap. |
 | Release | Reproducible distribution | macOS/Windows installers and integrity checks are available. Trusted publisher signing, notarization and broader runtime/upgrade validation remain. |
 
 The [mail](docs/mail-design.md) and [settings](docs/settings-design.md) design guides describe both ongoing requirements and future work; they are not feature-completion lists.

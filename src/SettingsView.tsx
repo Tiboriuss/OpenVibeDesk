@@ -104,10 +104,14 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
     if (languageNavigation) languageSelect.current?.focus();
   }, [languageNavigation]);
   useEffect(() => { if (!moduleState.loading && !categoryIds.current.has(active)) setActive('ai'); }, [moduleState.loading, moduleState.modules, active]);
-  async function toggleModule(id: string, enabled: boolean) {
+  async function changeModule(id: string, action: 'enable' | 'disable' | 'restart') {
     setModuleBusy(id); setModuleError('');
-    try { await window.workspace.setModuleEnabled(id, enabled); }
-    catch (reason) { setModuleError((copy, locale) => formDetail(reason, locale) || copy.toggleFailed); }
+    try {
+      if (action === 'restart') await window.workspace.restartModule(id);
+      else await window.workspace.setModuleEnabled(id, action === 'enable');
+    } catch (reason) {
+      setModuleError((copy, locale) => formDetail(reason, locale) || (action === 'restart' ? copy.restartFailed : copy.toggleFailed));
+    }
     finally { setModuleBusy(undefined); }
   }
   const searching = search.trim().length > 0;
@@ -280,14 +284,33 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
         {moduleState.loading && <p role="status">{copy.loadingModules}</p>}
         {eventStatusError && <p className="module-event-error" role="alert">{copy.eventsFailed}</p>}
         {moduleState.modules.map(module => {
-          const runtimeError = module.status === 'invalid' && !!module.manifest;
-          const canDisable = module.status === 'ready' || runtimeError;
-          const statusLabel = runtimeError ? copy.moduleError : copy.status[module.status];
-          return <div className="module-management-row" key={module.id}><Package size={17} aria-hidden="true" /><div><div className="installed-module-heading"><strong>{module.title}</strong><span className="module-status">{statusLabel}{module.required && ` · ${copy.required}`}</span></div><details className="installed-module-details" open={searching || undefined}><summary>{copy.details}</summary><small>{module.id} · {module.version || copy.unknownVersion} · {module.source === 'builtin' ? copy.bundled : copy.additional}</small><p>{module.description}</p></details>{module.reason && <p className="installed-module-reason">{formDetail(module.reason, locale)}</p>}{!!module.manifest?.contributions.events?.subscriptions.length && <ModuleEventSettings module={module} status={eventStatus.find(item => item.moduleId === module.id)} busy={!!moduleBusy} onChange={topics => void setSubscriptions(module.id, topics)} />}</div>{!module.required && (['ready', 'disabled', 'approval_required'].includes(module.status) || runtimeError) && <button type="button" disabled={!!moduleBusy} onClick={() => void toggleModule(module.id, !canDisable)}>{moduleBusy === module.id ? copy.changing : canDisable ? copy.disable : module.status === 'approval_required' ? copy.approve : copy.enable}</button>}</div>;
+          const failedAdapter = module.status === 'invalid' && !!module.manifest;
+          const canRestart = module.status === 'runtime_failed';
+          const canDisable = module.status === 'ready' || failedAdapter || canRestart;
+          const action = canRestart ? 'restart' : canDisable ? 'disable' : 'enable';
+          const statusLabel = failedAdapter ? copy.moduleError : copy.status[module.status];
+          const canChange = !module.required && (canDisable || module.status === 'disabled' || module.status === 'approval_required');
+          return <div className="module-management-row" key={module.id}>
+            <Package size={17} aria-hidden="true" />
+            <div>
+              <div className="installed-module-heading"><strong>{module.title}</strong><span className="module-status" role="status">{statusLabel}{module.required && ` · ${copy.required}`}</span></div>
+              <details className="installed-module-details" open={searching || undefined}>
+                <summary>{copy.details}</summary>
+                <small>{module.id} · {module.version || copy.unknownVersion} · {module.source === 'builtin' ? copy.bundled : copy.additional}</small>
+                <p>{module.description}</p>
+                {canRestart && canChange && <button type="button" disabled={!!moduleBusy} onClick={() => void changeModule(module.id, 'disable')}>{copy.disable}</button>}
+              </details>
+              {module.reason && <p className="installed-module-reason">{formDetail(module.reason, locale)}</p>}
+              {!!module.manifest?.contributions.events?.subscriptions.length && <ModuleEventSettings module={module} status={eventStatus.find(item => item.moduleId === module.id)} busy={!!moduleBusy} onChange={topics => void setSubscriptions(module.id, topics)} />}
+            </div>
+            {canChange && <button type="button" disabled={!!moduleBusy} onClick={() => void changeModule(module.id, action)}>
+              {moduleBusy === module.id ? copy.changing : module.status === 'approval_required' ? copy.approve : copy[action]}
+            </button>}
+          </div>;
         })}
         </div>
         </details>
-        <div hidden={searching && !matchesSettingsEntry(settingsEntries.find(entry => entry.id === 'modules.repositories')!, search, categories)}><ModuleRepositories preparation={preparedFor('modules', 'module-repository')} searchQuery={search} installedModules={moduleState.modules} moduleBusy={!!moduleBusy} onActivate={id => toggleModule(id, true)} /></div>
+        <div hidden={searching && !matchesSettingsEntry(settingsEntries.find(entry => entry.id === 'modules.repositories')!, search, categories)}><ModuleRepositories preparation={preparedFor('modules', 'module-repository')} searchQuery={search} installedModules={moduleState.modules} moduleBusy={!!moduleBusy} onActivate={id => changeModule(id, 'enable')} /></div>
       </section>
       {contributedSettings.filter(item => visitedModuleSettings.has(item.categoryId)).map(item => <section key={`${item.moduleId}:${item.id}`} hidden={!visible(item.categoryId)} aria-label={item.title}>
         {searching && <h2 className="settings-result-category">{item.title}</h2>}

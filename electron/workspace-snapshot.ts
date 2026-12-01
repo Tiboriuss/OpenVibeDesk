@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { agentSettingsPatchSchema } from '../shared/agent-settings';
 import { aiAuthModeSchema, aiProtocolSchema, aiProviderSchema } from '../shared/ai-providers';
 import { storedChatComposerSchema } from '../shared/chat-composer';
+import { chatResultsSchema } from '../shared/chat-results';
 import { normalizeChatEvidence } from '../shared/chat-evidence';
 import { workspaceDraftSchema, workspaceEmailReferenceSchema, workspaceMailFolderSchema, workspaceMailSchema } from '../modules/ovd-mail/backend/workspace-records';
 import type { WorkspaceState } from '../shared/model';
@@ -30,7 +31,7 @@ const message = z.object({
   id, role: z.enum(['user', 'assistant']), text, timestamp, status: z.enum(['streaming', 'completed', 'cancelled', 'failed', 'limited']).optional(),
   clientRequestId: z.uuid().optional(), emailRef: id.optional(), emailReference: workspaceEmailReferenceSchema.optional(),
   sessionRef: z.object({ id, title: text, excerpt: text, truncated: z.boolean().optional(), capturedAt: timestamp.optional(), sourceUpdatedAt: timestamp.optional(), messageCount: count.optional() }).optional(),
-  references: z.array(moduleReferenceSchema).optional(), error: text.optional(),
+  references: z.array(moduleReferenceSchema).optional(), resultReferences: chatResultsSchema.optional(), error: text.optional(),
   toolEvents: z.array(z.object({ name: id, status: z.enum(['completed', 'failed', 'cancelled', 'uncertain']), label: text.optional(), detail: text.optional() })).optional(),
   agentRunLimit: z.object({ status: z.literal('limit_reached'), reason: z.enum(['tool_rounds', 'tool_calls', 'timeout', 'context_budget']),
     toolRounds: count, toolCalls: count, discoveryCalls: count, actionCalls: count, elapsedMs: z.number().nonnegative(), limit: z.number().nonnegative(),

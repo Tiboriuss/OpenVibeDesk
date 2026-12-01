@@ -79,6 +79,7 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
   const [foldersLoadedFor, setFoldersLoadedFor] = useState('');
   const [messagesLoadedFor, setMessagesLoadedFor] = useState<{ accountId: string; folder: string }>();
   const [incomingOpen, setIncomingOpen] = useState<MailNavigationTarget>();
+  const resultNavigation = useRef<MailNavigationTarget | undefined>(undefined);
   const [pendingOpen, setPendingOpen] = useState<MailOpenRequest>();
   const [focusVersion, setFocusVersion] = useState(0);
   const currentFolder = useRef({ accountId, folder });
@@ -136,6 +137,7 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
   useEffect(() => window.workspace.onMailInboxChanged(({ accountId }) => inboxChanged(accountId)), []);
 
   const openRequested = useEffectEvent((request: MailNavigationTarget) => {
+    resultNavigation.current = request.requestId ? request : undefined;
     pendingLookup.current = undefined;
     const found = request.messageId && visibleMessages.find(row => row.id === request.messageId);
     if (request.messageId && !request.refresh && (found || query)) {
@@ -264,10 +266,14 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
       return;
     }
     const selected = mode === 'real' ? selection : undefined;
-    window.workspace.reportMailView(selected ? {
+    const view = selected ? {
       accountId: selected.accountId ?? accountId, folder: selected.folder ?? folder, messageId: selected.id
-    } : { accountId, folder });
-  }, [mode, accounts, accountId, folder, folders, foldersLoadedFor, selection]);
+    } : { accountId, folder };
+    const target = resultNavigation.current;
+    const confirmed = target && target.accountId === view.accountId && target.folder === view.folder && target.messageId === view.messageId;
+    window.workspace.reportMailView(view, confirmed ? target.requestId : undefined);
+    if (confirmed) resultNavigation.current = undefined;
+  }, [mode, accounts, accountId, folder, folders, foldersLoadedFor, selection, focusVersion]);
   useEffect(() => () => window.workspace.reportMailView(null), []);
 
   const openSettings = () => void window.workspace.openMailSettings().catch(reason => setError(String(reason)));

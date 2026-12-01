@@ -7,6 +7,14 @@ const MAX_NOTES = 500;
 const MAX_TEXT = 2000;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
+function resultReference(note) {
+  const [firstLine, ...body] = note.text.trim().split(/\r\n|[\r\n]/);
+  const titleChars = Array.from(firstLine.replace(/\s+/g, ' '));
+  const title = titleChars.length > 100 ? titleChars.slice(0, 99).join('') + '…' : titleChars.join('');
+  const description = Array.from(body.join(' ').trim().replace(/\s+/g, ' ')).slice(0, 100).join('');
+  return { type: 'note', id: note.id, title, ...(description ? { description } : {}) };
+}
+
 function checkSignal(signal) {
   if (signal?.aborted) throw new Error('Die Notizanfrage wurde abgebrochen.');
 }
@@ -76,14 +84,19 @@ exports.activate = async ({ moduleId, dataDirectory }) => {
         return serialize(async () => {
           const query = (args.query ?? '').trim().toLocaleLowerCase('de-DE');
           const all = (await read(signal)).filter(note => !query || note.text.toLocaleLowerCase('de-DE').includes(query)).reverse();
-          const notes = [];
+          const notes = [], resultReferences = [];
+          let pageBytes = 0;
           for (const note of all.slice(offset, offset + limit)) {
             const item = { ...note, reference: referenceInput(note.id) };
-            if (Buffer.byteLength(JSON.stringify([...notes, item]), 'utf8') > 24 * 1024) break;
+            const reference = resultReference(note);
+            const bytes = Buffer.byteLength(JSON.stringify(item)) + Buffer.byteLength(JSON.stringify(reference)) + 2;
+            if (pageBytes + bytes > 24 * 1024) break;
+            pageBytes += bytes;
             notes.push(item);
+            resultReferences.push(reference);
           }
           const hasMore = offset + notes.length < all.length;
-          return { notes, total: all.length, hasMore, ...(hasMore ? { nextOffset: offset + notes.length } : {}) };
+          return { notes, resultReferences, total: all.length, hasMore, ...(hasMore ? { nextOffset: offset + notes.length } : {}) };
         });
       },
       'sample-notes.add': async (args, { signal } = {}) => {
@@ -104,10 +117,8 @@ exports.activate = async ({ moduleId, dataDirectory }) => {
         return serialize(async () => {
           const note = (await read(signal)).find(item => item.id === args.id);
           if (!note) throw new Error('Die Notiz wurde nicht gefunden.');
-          const firstLine = Array.from(note.text.trim().split(/[\r\n]/, 1)[0].replace(/\s+/g, ' '));
-          const title = firstLine.length > 100 ? firstLine.slice(0, 99).join('') + '…' : firstLine.join('');
           return {
-            ...referenceInput(note.id), title, mediaType: 'text/plain', icon: 'file',
+            ...referenceInput(note.id), title: resultReference(note).title, mediaType: 'text/plain', icon: 'file',
             text: note.text, readable: true, truncated: false, capturedAt: new Date().toISOString(),
             sourceUpdatedAt: note.createdAt, sourceVersion: createHash('sha256').update(note.text).digest('hex')
           };

@@ -112,6 +112,12 @@ You can also ask the Assistant to prepare text for a specific chat. Open that ch
 
 With a module that supports references, try “Attach the note about the workshop lift to my next message.” The reference appears beside the input in the chat where you asked. You can also attach it from the module window. Both selections survive a restart and you can remove the reference before sending. [Try the local Notes example](../examples/notes-module/README.md)
 
+### Open a result from Chat
+
+Ask “Show my last ten emails in a table” and select a subject to open that message in Mail. Notes 0.5.0 supports the same workflow. If an answer lists titles as plain text, look for the linked item or expand **Results** underneath it. Keyboard users can focus a result and press **Enter**.
+
+Reopening the saved chat or a branch keeps the links to the original records. Mail checks the saved message identity with the IMAP server when you open it. If the server is offline, a record is gone or its module is unavailable, the answer stays readable. Older answers that never recorded a result identity remain plain text.
+
 ### Reformulate an answer
 
 Use **Reformulate answer** (**Antwort neu formulieren**) beside an assistant answer to create a new branch from its saved results. The branch is marked **Reformulated · no actions** (German: **Neu formuliert · keine Aktionen**). OVD sends the recorded context to the selected model to rewrite the answer; it does not run tools or reread source mail, files or integrations. **Without confirmations** does not change this behavior.
@@ -124,13 +130,13 @@ You can also ask the Assistant to reformulate a stored answer through `chats.ref
 
 ### Continue an interrupted task
 
-**Continue task** (**Auftrag fortsetzen**) is available on eligible interrupted, failed, limited or uncertain recorded tasks. It opens a continuation branch using the saved action plan. Completed matching steps supply their historical results without running again. Only known-safe unfinished original steps with unchanged resource/code/approval bindings, plus explicitly audited reads, may execute. New unplanned changes require a separate request that you intentionally send. Continuing can therefore stop with a clear explanation when the source or module has changed; it is not a general “try everything again” action.
+For an interrupted task, look directly below the reply. If an action's outcome is uncertain, choose **Check status** (**Status prüfen**). OVD asks the module what happened. When the task is eligible to resume, **Continue task** (**Auftrag fortsetzen**) opens a branch using the saved action plan. Completed matching steps supply their historical results. Only known-safe unfinished steps with unchanged resource, code and approval bindings, plus explicitly audited reads, may execute. New changes outside the original plan require a new request.
 
 If the original request included an instruction from a module, OVD checks the instruction against its current source before opening the continuation. If the instruction changed or is unavailable, you stay in your chat with your draft intact. Start a new request to use a revised instruction.
 
 A failed Mail search/query can be continued: those audited reads may display their results in the Mail window but neither change mailbox content/read status nor send a message. Workspace tools must remain enabled and module/account identities must still be current; Mail reads do not require separate mailbox or message approval. **Reformulate answer** remains completely tool-free and does not perform a search.
 
-Expand **Task status** (**Auftragsstatus**) to inspect the saved steps and whether a change is confirmed, absent or unknown. For an uncertain step, **Check status** (**Status prüfen**) asks its module for a status check without repeating the original tool. A module may be unable to prove what happened; that step remains blocked. For Mail, existing SMTP-acceptance and Sent-copy records remain authoritative, and a status check never sends or appends a message. **Without confirmations** does not bypass these recovery restrictions.
+The expandable activity details include **Task status** (**Auftragsstatus**) with the saved outcome for each step. If a module cannot establish what happened, the action stays uncertain. A status check never repeats the original action, even under **Without confirmations**. For Mail, OVD consults the existing SMTP acceptance and Sent-copy records.
 
 After an app restart, interrupted actions are shown as uncertain and never restart automatically. Older tasks without a durable journal cannot be continued automatically. Keep the operation-journal file with the local profile; deleting it removes execution evidence rather than repairing an action. The journal's own durable writes do not imply that every chat/composer/settings save already has the broader recovery design planned under R05.
 
@@ -169,6 +175,12 @@ For a truncated preview, select **Read full text** to read the underlying messag
 ### Configure optional modules and MCP
 
 Open **Settings → Modules** (**Einstellungen → Module**) to manage modules. The Assistant is required; Mail, Files and MCP are included optional modules. Enable or disable them here. Arrange their available navigation entries under **OVD-Bar → Items and order** (**OVD-Bar → Einträge & Reihenfolge**). The [OVD-Bar guide](ovd-bar.md) covers orientation, size, placement, background opacity and optional idle collapse.
+
+#### Restart a stopped module
+
+If a module process crashes, its row in **Settings → Modules** shows **Stopped**. Choose **Restart** there, or ask Chat to “Restart the Notes module.” The open editor stays in place, including anything you were typing. OVD reports success once the new process is ready.
+
+If a save was interrupted, first check whether the item is already there. In Notes, choose **Refresh** or ask Chat to find the note. A write may have reached disk before the process stopped. Restarting leaves the interrupted action's recorded outcome intact and does not send it again.
 
 #### Install from a module repository
 

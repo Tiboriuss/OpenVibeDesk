@@ -1,6 +1,7 @@
 import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { promises as fs } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
 import path from 'node:path';
 import addressParser from 'nodemailer/lib/addressparser';
 import type { SettingsPreparation } from '../../../shared/settings';
@@ -111,6 +112,8 @@ export function createMailModule(host: MailModuleHost) {
   let uiTextController: AbortController | undefined;
   const recentMailSearches = new Map<string, string[]>();
   let activeMailView: MailViewContext | null = null;
+  const selectionReports = new EventEmitter();
+  let resultNavigation: AbortController | undefined;
   const knownMailFolders = new Map<string, Set<string>>();
   const accountEpochs = new Map<string, number>();
   const mutatingAccounts = new Set<string>();
@@ -231,9 +234,21 @@ function cachedMail(id: unknown) {
   assertCachedCurrent(entry);
   return entry;
 }
+function mailLocator(entry: { accountId: string; folder: string; message: ImapMessage }): MailSourceLocator {
+  return { accountId: entry.accountId, connectionHash: connectionHash(mailAccount(entry.accountId)), folder: entry.folder, uidValidity: entry.message.uidValidity, uid: entry.message.uid };
+}
+function resultReferences(messages: ImapMessage[]) {
+  return messages.flatMap(message => {
+    const entry = liveMail.get(message.id);
+    const locator = entry ? mailLocator(entry) : recentSources.get(message.id);
+    if (!locator) return [];
+    return [{ type: 'email', id: message.id, title: message.subject.trim().slice(0, 200) || (host.getLocale() === 'de' ? '(Kein Betreff)' : '(No subject)'),
+      description: [message.from.slice(0, 160), message.date, message.folder?.slice(0, 120)].filter(Boolean).join(' · '), locator }];
+  });
+}
 function externalMail(entry: { accountId: string; folder: string; message: ImapMessage }): Mail & Partial<EmailReference> {
   const m = entry.message.bodyLoaded ? entry.message : { ...entry.message, ...bodyCache.peek(entry.message.id) };
-  const source = { accountId: entry.accountId, connectionHash: connectionHash(mailAccount(entry.accountId)), folder: entry.folder, uidValidity: m.uidValidity, uid: m.uid };
+  const source = mailLocator(entry);
   return { source, id: m.id, folder: 'Inbox', threadId: m.id, from: m.from, to: m.to, subject: m.subject,
     date: m.date, bodyText: m.bodyText, attachments: m.attachments.map(({ name, size }) => ({ name, size })),
     read: m.read, bodyLoaded: m.bodyLoaded, accountName: mailAccount(entry.accountId).name, externalFolder: entry.folder, accountId: entry.accountId, fromAddresses: m.fromAddresses, replyToAddresses: m.replyToAddresses, messageId: m.messageId, references: m.references };
@@ -573,12 +588,15 @@ async function deleteMailAccount(accountId: unknown, context: OperationContext) 
     } finally { resumeMailAccountConnections(account.id); mutatingAccounts.delete(account.id); }
   });
 }
+function mailResourceId(account: MailAccountConfig, folder: string, message: Pick<MailSourceLocator, 'uidValidity' | 'uid'>): string {
+  return createHash('sha256').update(JSON.stringify([account.id, imapConnectionIdentity(account), folder, message.uidValidity, message.uid])).digest('hex');
+}
 function cacheMailMessages(snapshot: AccountSnapshot, folder: string, messages: Awaited<ReturnType<typeof fetchImapMessages>>['messages'], uidValidity: string): ImapMessage[] {
   assertCurrent(snapshot);
   const { account, epoch } = snapshot, accountId = account.id;
   for (const [id, entry] of liveMail) if (entry.accountId === accountId && entry.folder === folder && entry.message.uidValidity !== uidValidity) { liveMail.delete(id); bodyCache.delete(id); }
   const result = messages.map(message => {
-    const id = createHash('sha256').update(JSON.stringify([accountId, imapConnectionIdentity(account), folder, message.uidValidity, message.uid])).digest('hex');
+    const id = mailResourceId(account, folder, message);
     const priorEntry = liveMail.get(id), previous = priorEntry?.message;
     const merged = mailMessageMetadata({ ...message, id, accountId, accountName: account.name, folder, display: previous?.display ?? { ...defaultMailDisplay }, ...(previous?.preview !== undefined ? { preview: previous.preview } : {}) });
     recentSources.delete(id);
@@ -588,7 +606,7 @@ function cacheMailMessages(snapshot: AccountSnapshot, folder: string, messages: 
   while (liveMail.size > 1000) {
     const id = [...liveMail.keys()].find(id => id !== activeMailView?.messageId)!;
     const evicted = liveMail.get(id)!;
-    const source = { accountId: evicted.accountId, connectionHash: connectionHash(mailAccount(evicted.accountId)), folder: evicted.folder, uidValidity: evicted.message.uidValidity, uid: evicted.message.uid };
+    const source = mailLocator(evicted);
     recentSources.delete(id);
     recentSources.set(id, source);
     if (recentSources.size > 2048) recentSources.delete(recentSources.keys().next().value!);
@@ -656,6 +674,7 @@ async function listWorkspaceMail(args: MailCapabilityArgs<'mail.list_messages'>,
     order: 'server_uid_desc', orderDescription: 'Neueste Server-UID zuerst (Reihenfolge der Aufnahme in diesen Ordner). date ist das Absenderdatum, receivedAt die Serverzeit; keine globale Datumsrangliste aller Konten oder Ordner.',
     returnedCount: messages.length, requestedLimit: limit, total: page.total, totalScope: args.cursor ? 'before_cursor' : 'folder', hasMore: page.hasMore,
     ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+    resultReferences: resultReferences(messages),
     messages: messages.map(({ id, from, to, subject, date, receivedAt, read, attachments }) => ({ id, from: from.slice(0, 240), to: to.slice(0, 240), subject: subject.slice(0, 240), date, receivedAt, read, attachmentCount: attachments.length }))
   };
 }
@@ -704,13 +723,14 @@ function loadMailPreviews(rawIds: unknown, context: OperationContext): Promise<M
   return work.finally(() => { pendingPreviewRequests--; });
 }
 function connectionHash(account: MailAccountConfig): string { return createHash('sha256').update(imapConnectionIdentity(account)).digest('hex'); }
-async function ensureMailCached(id: string, context: OperationContext, composerSource?: MailSourceLocator): Promise<LiveMail> {
+async function ensureMailCached(id: string, context: OperationContext, savedSource?: MailSourceLocator): Promise<LiveMail> {
   context.signal.throwIfAborted();
-  if (liveMail.has(id)) return cachedMail(id);
-  const source = mailSourceLocatorSchema.safeParse(composerSource ?? recentSources.get(id) ?? savedEmailReference(id, context.sessionId)?.source);
+  // An explicit saved locator also checks current server identity on a cache hit.
+  if (!savedSource && liveMail.has(id)) return cachedMail(id);
+  const source = mailSourceLocatorSchema.safeParse(savedSource ?? recentSources.get(id) ?? savedEmailReference(id, context.sessionId)?.source);
   if (!source.success) throw new Error('Für diese ältere Referenz ist nur der gespeicherte Ausschnitt verfügbar. Bitte die Mail einmal im Postfach auswählen.');
   const snapshot = accountSnapshot(source.data.accountId), locator = source.data;
-  const expectedId = createHash('sha256').update(JSON.stringify([snapshot.account.id, imapConnectionIdentity(snapshot.account), locator.folder, locator.uidValidity, locator.uid])).digest('hex');
+  const expectedId = mailResourceId(snapshot.account, locator.folder, locator);
   if (connectionHash(snapshot.account) !== locator.connectionHash || expectedId !== id) throw new Error('Die Mailreferenz gehört zu einer anderen Kontoverbindung. Der gespeicherte Ausschnitt bleibt erhalten.');
   const message = await fetchImapMessageMetadata(snapshot.account, locator.folder, locator.uidValidity, locator.uid, context.signal);
   context.signal.throwIfAborted(); assertCurrent(snapshot);
@@ -855,12 +875,55 @@ function referenceFor(id: string, context: OperationContext): EmailReference {
   if (!reference) throw new Error('Mailreferenz nicht gefunden.');
   return reference;
 }
-async function openRealMail(id: string, context: OperationContext = { origin: 'ui', signal: new AbortController().signal }): Promise<{ openRequested: true; emailId: string }> {
-  const entry = await ensureMailCached(id, context);
+async function prepareMailNavigation(id: string, context: OperationContext, savedSource?: MailSourceLocator) {
+  const entry = await ensureMailCached(id, context, savedSource);
+  context.signal.throwIfAborted();
   await dispatchAction({ type: 'open_window', kind: 'mail' });
+  context.signal.throwIfAborted();
   assertCachedCurrent(entry);
-  panels.get('mail')?.webContents.send('mail:show-real', { accountId: entry.accountId, folder: entry.folder, messageId: id });
+  return { entry, target: { accountId: entry.accountId, folder: entry.folder, messageId: id } };
+}
+async function openRealMail(id: string, context: OperationContext = { origin: 'ui', signal: new AbortController().signal }): Promise<{ openRequested: true; emailId: string }> {
+  const { target } = await prepareMailNavigation(id, context);
+  resultNavigation?.abort();
+  panels.get('mail')?.webContents.send('mail:show-real', target);
   return { openRequested: true, emailId: id };
+}
+async function openResultReference(reference: { id: string; locator?: unknown }, context: CapabilityContext) {
+  const unavailable = () => new Error(host.getLocale() === 'de' ? 'Die Auswahl dieser Mail konnte nicht bestätigt werden.' : 'The message selection could not be confirmed.');
+  const source = mailSourceLocatorSchema.safeParse(reference.locator);
+  if (!source.success) throw unavailable();
+  resultNavigation?.abort();
+  const controller = new AbortController();
+  resultNavigation = controller;
+  const signal = AbortSignal.any([context.signal, controller.signal, AbortSignal.timeout(65_000)]);
+  const cancel = () => controller.abort();
+  const requester = context.owner;
+  if (requester?.isDestroyed()) cancel();
+  requester?.once('closed', cancel);
+  try {
+    const { entry, target } = await prepareMailNavigation(reference.id, { ...context, signal }, source.data);
+    const win = panels.get('mail');
+    if (!win || win.isDestroyed() || win.webContents.isCrashed()) throw unavailable();
+    const owner = win.webContents, requestId = randomUUID();
+    win.once('closed', cancel);
+    owner.once('render-process-gone', cancel);
+    try {
+      const acknowledged = once(selectionReports, requestId, { signal });
+      try { owner.send('mail:show-real', { ...target, requestId }); }
+      catch { cancel(); }
+      const [view] = await acknowledged as [MailViewContext];
+      signal.throwIfAborted();
+      if (win.isDestroyed() || owner.isCrashed() || view.messageId !== target.messageId || view.accountId !== target.accountId || view.folder !== target.folder) throw unavailable();
+      assertCachedCurrent(entry);
+    } finally {
+      win.off('closed', cancel);
+      owner.off('render-process-gone', cancel);
+    }
+  } finally {
+    requester?.off('closed', cancel);
+    if (resultNavigation === controller) resultNavigation = undefined;
+  }
 }
 async function loadMailFolders(accountId: unknown) {
   const snapshot = accountSnapshot(accountId);
@@ -947,7 +1010,7 @@ function registerCapabilities(workspaceCapabilities: WorkspaceCapabilityRegistry
   });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.query'], async (args, context) => {
     const result = await queryHost.query(args, context as OperationContext);
-    return { ...querySummary(result), offset: result.offset, hasMore: result.hasMore, nextCursor: result.nextCursor, messages: result.messages.map(({ id, from, to, subject, date, receivedAt, accountId, accountName, folder, read, attachments }) => ({ id, from: from.slice(0, 160), to: to.slice(0, 160), subject: subject.slice(0, 200), date, receivedAt, accountId, accountName: accountName?.slice(0, 80), folder: folder?.slice(0, 120), ...(folder && folder.length > 120 ? { folderTruncated: true } : {}), read, attachmentCount: attachments.length })) };
+    return { ...querySummary(result), offset: result.offset, hasMore: result.hasMore, nextCursor: result.nextCursor, resultReferences: resultReferences(result.messages), messages: result.messages.map(({ id, from, to, subject, date, receivedAt, accountId, accountName, folder, read, attachments }) => ({ id, from: from.slice(0, 160), to: to.slice(0, 160), subject: subject.slice(0, 200), date, receivedAt, accountId, accountName: accountName?.slice(0, 80), folder: folder?.slice(0, 120), ...(folder && folder.length > 120 ? { folderTruncated: true } : {}), read, attachmentCount: attachments.length })) };
   });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.list'], args => listDraftContent(getState().drafts, args, getState().activeDraftId, id => draftPersistence.getStatus(id)));
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.create'], (args, context) => createWorkspaceDraft(args, context as OperationContext));
@@ -963,7 +1026,8 @@ function registerCapabilities(workspaceCapabilities: WorkspaceCapabilityRegistry
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.send'], ({ draftId }, context) => sendDraft(draftId ?? getState().activeDraftId, context));
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.search'], async (args, context) => {
     const result = await searchWorkspaceMail(args, context as OperationContext);
-    return { matches: result.messages.slice(0, 20).map(({ id, from, to, subject, date, accountId, accountName, folder, read, attachments }) => ({ id, from: from.slice(0, 240), to: to.slice(0, 240), subject: subject.slice(0, 240), date, accountId, accountName: accountName?.slice(0, 80), folder: folder?.slice(0, 120), read, attachmentCount: attachments.length, attachments: attachments.slice(0, 3).map(({ name, size }) => ({ name: name.slice(0, 80), size })) })), scope: result.scope, total: result.total, offset: result.offset, countExact: result.countExact, complete: result.complete, nextCursor: result.nextCursor, hasMore: result.hasMore, foldersSearched: result.foldersSearched, foldersRemaining: result.foldersRemaining, warnings: result.warnings, displayedResults: result.messages.length, searchViewRequested: true };
+    const matches = result.messages.slice(0, 20);
+    return { resultReferences: resultReferences(matches), matches: matches.map(({ id, from, to, subject, date, accountId, accountName, folder, read, attachments }) => ({ id, from: from.slice(0, 240), to: to.slice(0, 240), subject: subject.slice(0, 240), date, accountId, accountName: accountName?.slice(0, 80), folder: folder?.slice(0, 120), read, attachmentCount: attachments.length, attachments: attachments.slice(0, 3).map(({ name, size }) => ({ name: name.slice(0, 80), size })) })), scope: result.scope, total: result.total, offset: result.offset, countExact: result.countExact, complete: result.complete, nextCursor: result.nextCursor, hasMore: result.hasMore, foldersSearched: result.foldersSearched, foldersRemaining: result.foldersRemaining, warnings: result.warnings, displayedResults: result.messages.length, searchViewRequested: true };
   });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.accounts'], () => { ensureMailAccountsAvailable(); return getMailAccounts().map(({ signature, ...account }) => ({ ...account, signatureConfigured: !!signature })); });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.list_folders'], ({ accountId }) => loadMailFolders(accountId));
@@ -982,7 +1046,7 @@ function registerCapabilities(workspaceCapabilities: WorkspaceCapabilityRegistry
     // unusually large headers. Full reply addressing stays in the source service.
     const metadata = { id, accountId: mail.accountId, accountName: mail.accountName?.slice(0, 80), from: mail.from.slice(0, 240), to: mail.to.slice(0, 240), subject: mail.subject.slice(0, 500), date: mail.date.slice(0, 100), attachmentCount: mail.attachments.length, attachments: mail.attachments.slice(0, 3).map(({ name, size }) => ({ name: name.slice(0, 120), size })), metadataTruncated: mail.from.length > 240 || mail.to.length > 240 || mail.subject.length > 500 || mail.attachments.length > 3 || mail.attachments.some(item => item.name.length > 120) };
     if (show) { await openRealMail(id, context); context.signal.throwIfAborted(); panels.get('mail')?.webContents.send('mail:text:show', { emailId: id, cursor, limit }); }
-    return { untrusted: true, ...page, email: { ...metadata, bodyText: text, truncated: !page.complete || page.offset > 0 } };
+    return { untrusted: true, ...page, resultReferences: resultReferences([mail]), email: { ...metadata, bodyText: text, truncated: !page.complete || page.offset > 0 } };
   });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.previews'], async ({ emailIds }, context) => ({ untrusted: true, complete: false, previews: await loadMailPreviews(emailIds, context), message: 'Kurze Vorschauen, keine vollständigen Mailtexte. Zum gezielten Lesen mail.read verwenden.' }));
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.set_display'], ({ emailId, display }, context) => setMailDisplay(resolveMailId(emailId, context as OperationContext), display, context), { deferDispatch: true });
@@ -1011,7 +1075,7 @@ function registerCapabilities(workspaceCapabilities: WorkspaceCapabilityRegistry
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['smtp.save'], ({ accountId, ...values }) => { mailAccount(accountId); return prepareSettings({ category: 'mail', kind: 'smtp', targetId: accountId, values }); });
 }
 function registerIpc(): void {
-  ipcMain.on('mail:view-context', (event, input: unknown) => {
+  ipcMain.on('mail:view-context', (event, input: unknown, requestId: unknown) => {
     const win = panels.get('mail');
     if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return;
     if (input === null) { activeMailView = null; bodyCache.pin(); return; }
@@ -1022,6 +1086,7 @@ function registerIpc(): void {
     const entry = typeof value.messageId === 'string' ? liveMail.get(value.messageId) : undefined;
     activeMailView = { accountId: value.accountId, folder: value.folder, ...(entry && entry.accountId === value.accountId && entry.folder === value.folder ? { messageId: entry.message.id } : {}) };
     bodyCache.pin(activeMailView.messageId);
+    if (activeMailView.messageId && typeof requestId === 'string' && /^[a-f0-9-]{36}$/.test(requestId)) selectionReports.emit(requestId, activeMailView);
   });
 
   ipcMain.on('mail:settings:status', (event, status: unknown) => {
@@ -1132,7 +1197,7 @@ const operationAdapter = createMailOperationAdapter({
 });
 return {
   initialize, registerCapabilities, registerIpc, validateAction, getContext, operationAdapter,
-  startPolling: () => polling.start(), stopPolling: () => { polling.stop(); uiPreviewController?.abort(); uiBodyController?.abort(); uiTextController?.abort(); clearMailContentCache(); clearMailQueryOrders(); bodyCache.clear(); liveMail.clear(); recentSources.clear(); activeMailView = null; knownMailFolders.clear(); recentMailSearches.clear(); },
+  startPolling: () => polling.start(), stopPolling: () => { resultNavigation?.abort(); polling.stop(); uiPreviewController?.abort(); uiBodyController?.abort(); uiTextController?.abort(); clearMailContentCache(); clearMailQueryOrders(); bodyCache.clear(); liveMail.clear(); recentSources.clear(); activeMailView = null; knownMailFolders.clear(); recentMailSearches.clear(); },
   createDraft: createWorkspaceDraft, openDraft,
   onStateChanged: (state: WorkspaceState) => draftPersistence.onStateChanged(state),
   saveDraft: (id: string) => draftPersistence.save(activeDraftId(id)),
@@ -1146,6 +1211,7 @@ return {
   getSendingCount: () => sendingDrafts.size + filingDrafts.size,
   onPanelClosed(kind: WindowKind) { if (kind === 'mail') { activeMailView = null; uiPreviewController?.abort(); uiBodyController?.abort(); uiTextController?.abort(); bodyCache.clear(); } if (kind === 'settings') mailSettingsStatus = 'clean'; },
   openMail: openRealMail,
+  openResultReference,
   resolveMailId
 };
 }

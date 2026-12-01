@@ -34,6 +34,8 @@ import { OperationJournal } from './operation-journal';
 import { OperationRunner } from './operation-runner';
 import { operationHostIdentity } from './operation-host-identity';
 import type { OperationActionSummary, OperationRun, OperationRunSummary } from '../shared/operations';
+import { ChatResultCollector } from './chat-results';
+import { openChatResultSchema } from '../shared/chat-results';
 import { createChatEvidenceCollector } from '../shared/chat-evidence';
 import { createReformulation, reformulationSource, reformulationMessages, streamReformulation, reformulateChatOptionsSchema, reformulationMessageIdSchema } from './chat-reformulation';
 import { agentSettingsSchema, normalizeAgentSettings } from '../shared/agent-settings';
@@ -41,9 +43,10 @@ import { getExternalChatUrl } from '../shared/chat-links';
 import { getTimeContext, resolveTimeRange, resolveTimeDifference } from '../shared/time';
 import { evaluateCalculation } from '../shared/calculation';
 import { getNavigationEntries, mergeNavigationOrder, migrateNavigationOrder, orderNavigationEntries } from '../shared/navigation';
-import { MAX_MODULE_REFERENCES, moduleReferenceInputSchema, moduleReferenceSchema, moduleReferenceSummarySchema, type ModuleReference, type ModuleReferenceInput, type ModuleReferenceSummary } from '../shared/references';
+import { MAX_MODULE_REFERENCES, moduleReferenceInputSchema, moduleReferenceSchema, moduleReferenceSummarySchema, type ModuleReference, type ModuleReferenceInput, type ModuleReferenceSummary, type ModuleResultTarget } from '../shared/references';
 import { characterEnd, readChatHistory } from './chat-history';
 import { ModuleHost } from './module-host';
+import { ModuleViewTargets } from './module-view-targets';
 import { ModuleViewCloseGuard } from './module-view-close';
 import { moduleStatusReason } from '../shared/module-status-copy';
 import { ModuleRepositoryService, normalizeRepositoryUrl } from './module-repositories';
@@ -92,6 +95,7 @@ const confirmedDraftCloses = new WeakSet<BrowserWindow>();
 const confirmedChatCloses = new WeakSet<BrowserWindow>();
 const panelModules: Partial<Record<WindowKind, string>> = { mail: 'ovd-mail', draft: 'ovd-mail', files: 'ovd-files' };
 const moduleEdits = new ModuleViewCloseGuard(uiLocale);
+const moduleViewTargets = new ModuleViewTargets();
 const closingEditWindows = new WeakMap<BrowserWindow, Promise<{ action: 'close'; closed: boolean; cancelled?: true }>>();
 const confirmedEditCloses = new WeakSet<BrowserWindow>();
 const moduleWindows = new Map<string, { moduleId: string; viewId: string; window: BrowserWindow }>();
@@ -325,6 +329,31 @@ async function snapshotModuleReference(input: ModuleReferenceInput, sessionId: s
     if (saved && saved.usage !== 'instructions') return saved;
     throw error;
   }
+}
+function canOpenModuleResultReference(moduleId: string, type: string): boolean {
+  const view = moduleHost?.registry.getReferenceView(moduleId, type);
+  return !!view && (view.runtime === 'process' || !!moduleReferences.getOpener(moduleId, type));
+}
+async function openModuleResultReference(reference: ModuleResultTarget, context: CapabilityContext): Promise<void> {
+  const { moduleId, type, id, locator } = reference;
+  const target = { moduleId, type, id, ...(locator ? { locator } : {}) };
+  const host = moduleHost;
+  const view = host?.registry.getReferenceView(moduleId, type);
+  if (!host || !view) throw new Error(native().resultUnavailable);
+  const current = () => host.registry.getReferenceView(moduleId, type)?.fingerprint === view.fingerprint;
+  await host.registry.verifyUnchanged(moduleId);
+  context.signal.throwIfAborted();
+  if (!current()) throw new Error(native().resultUnavailable);
+  if (view.runtime === 'host-adapter') {
+    const opener = moduleReferences.getOpener(moduleId, type);
+    if (!opener) throw new Error(native().resultUnavailable);
+    await opener(target, context);
+    return;
+  }
+  await host.openView(moduleId, view.viewId);
+  context.signal.throwIfAborted();
+  const win = moduleWindows.get(`${moduleId}:${view.viewId}`)?.window;
+  if (!win || !current() || !await moduleViewTargets.show(win, view.viewId, target, context.signal)) throw new Error(native().resultUnavailable);
 }
 function referenceDraftSession(context: CapabilityContext): string {
   const sessionId = context.origin === 'agent' ? context.sessionId : currentState.activeSessionId;
@@ -902,6 +931,13 @@ function registerWorkspaceCapabilities(): void {
   workspaceCapabilities.register('chats.use_model', async ({ tier }) => { const config = currentState.ai; if (!config || !(tier === 'smart' ? config.smartModel : config.simpleModel)) throw new Error(chatText().modelNotConfigured); await openPanel('chat'); panels.get('chat')?.webContents.send('chat:use-model', tier); return { tier, appliesTo: 'next_messages' }; });
   workspaceCapabilities.register('chats.open', async ({ sessionId }) => { selectWorkspaceChat(sessionId); await openPanel('chat'); return { sessionId, opened: true }; });
   workspaceCapabilities.register('chats.rename', ({ sessionId, title }) => { renameWorkspaceChat(sessionId, title); return { sessionId, renamed: true }; });
+  workspaceCapabilities.register('chats.open_result', async ({ sessionId, messageId, key }, context) => {
+    const message = currentState.sessions.find(session => session.id === sessionId)?.messages.find(item => item.id === messageId && item.role === 'assistant');
+    const result = message?.resultReferences?.find(item => item.key === key);
+    if (!result) throw new Error(chatText().resultMissing);
+    await openModuleResultReference(result, context);
+    return { opened: true };
+  });
   workspaceCapabilities.register('chats.attach_reference', async (reference, context) => {
     const { sessionId } = await attachModuleReference(reference, context);
     return { selected: true, sessionId, reference, sent: false };
@@ -1003,6 +1039,10 @@ function registerWorkspaceCapabilities(): void {
   workspaceCapabilities.register('modules.set_enabled', async ({ moduleId, enabled }, context) => {
     const applied = await moduleHost!.setEnabled(moduleId, enabled, context);
     return { outcome: applied ? 'completed' : 'cancelled', moduleId, status: moduleHost!.registry.getModule(moduleId)?.status };
+  }, { deferDispatch: true });
+  workspaceCapabilities.register('modules.restart', async ({ moduleId }, context) => {
+    const restarted = await moduleHost!.restart(moduleId, context);
+    return { moduleId, restarted, outcome: restarted ? 'completed' : 'cancelled', status: moduleHost!.registry.getModule(moduleId)?.status };
   }, { deferDispatch: true });
   workspaceCapabilities.register('modules.repositories_list', ({ offset = 0, limit = 20 }) => {
     const state = moduleRepositories!.list();
@@ -1189,7 +1229,7 @@ async function sendChat(text: unknown, emailRef: unknown, rawOptions: unknown, c
   const user: ChatMessage = continuation ? { ...structuredClone(continuation.user), id: crypto.randomUUID() } : { id: crypto.randomUUID(), role: 'user', text: message, ...(options.clientRequestId ? { clientRequestId: options.clientRequestId } : {}), sessionRef, timestamp: new Date().toISOString() };
   if (continuation) delete user.clientRequestId;
   const textEvidence = createChatEvidenceCollector();
-  const assistant: ChatMessage = { id: crypto.randomUUID(), role: 'assistant', text: '', status: 'streaming', timestamp: new Date().toISOString(), evidence: textEvidence.snapshot(), ...(continuation ? { continuationOf: { sessionId: continuation.session.id, messageId: continuation.answer.id, rootRunId: continuation.run.rootRunId } } : {}) };
+  const assistant: ChatMessage = { id: crypto.randomUUID(), role: 'assistant', text: '', status: 'streaming', timestamp: new Date().toISOString(), evidence: textEvidence.snapshot(), ...(continuation?.answer.resultReferences?.length ? { resultReferences: continuation.answer.resultReferences } : {}), ...(continuation ? { continuationOf: { sessionId: continuation.session.id, messageId: continuation.answer.id, rootRunId: continuation.run.rootRunId } } : {}) };
   const history = chatSession.messages.slice(chatSession.historyStart).filter(m => m.status !== 'streaming' && m.status !== 'failed' && (m.role !== 'assistant' || m.text.trim()));
   chatBusy = true;
   const controller = new AbortController();
@@ -1285,7 +1325,8 @@ async function sendChat(text: unknown, emailRef: unknown, rawOptions: unknown, c
     const referenceIds = [...new Set([...history, user].map(item => item.emailReference?.id).filter((id): id is string => !!id))];
     const onDelta = (delta: string) => { buffered += delta; if (!flushTimer) flushTimer = setTimeout(flush, 50); };
     const operationContext: OperationContext = { origin: 'agent', signal: controller.signal, owner: panels.get('chat'), referenceIds, primaryEmailId, sessionId };
-    const runner = new OperationRunner(operationJournal, moduleHost!, operationRun, operationContext, !!continuation, uiLocale());
+    const results = new ChatResultCollector(continuation?.answer.resultReferences ?? [], canOpenModuleResultReference, items => updateAssistant({ resultReferences: items }));
+    const runner = new OperationRunner(operationJournal, moduleHost!, operationRun, operationContext, !!continuation, uiLocale(), results);
     activeOperationRunner = runner;
     if (toolsEnabled) {
       const diagnostics = beginAgentDiagnostics();
@@ -1408,6 +1449,7 @@ async function initializeMailModule(): Promise<void> {
   module.registerCapabilities(workspaceCapabilities);
   module.registerIpc();
   moduleHost!.registerOperationAdapter('ovd-mail', module.operationAdapter);
+  moduleReferences.registerOpener('ovd-mail', 'email', (reference, context) => module.openResultReference(reference, context));
   mailModule = module;
   module.startPolling();
 }
@@ -1608,6 +1650,10 @@ async function initializeModules(): Promise<void> {
       if (draft.revision !== args.expectedRevision) throw new Error(chatText().composerChanged);
       return { args, effect: 'write', resource: { id: `chat-composer:${draft.sessionId}`, version: String(draft.revision) } };
     }
+    if (action === 'modules.restart') {
+      const moduleId = String(args.moduleId);
+      return { args, effect: 'write', resource: { id: `module-runtime:${moduleId}`, version: moduleHost!.runtimeFailureId(moduleId) ?? 'not-failed' } };
+    }
     const revision = action === 'modules.set_enabled' ? { fingerprint: moduleHost?.registry.getRuntimeRecord(String(args.moduleId))?.fingerprint, status: moduleHost?.registry.getModule(String(args.moduleId))?.status } : action === 'modules.events_subscribe' ? { fingerprint: moduleHost?.registry.getRuntimeRecord(String(args.moduleId))?.fingerprint, topics: moduleHost?.getEventStatus().find(item => item.moduleId === args.moduleId)?.enabledTopics } : action === 'bar.move' ? { settings: currentState.settings, bounds: ovdBar?.status().expandedBounds } : action === 'settings.update' || action === 'updates.ignore' || action === 'diagnostics.update' || action === 'navigation.move' ? currentState.settings : action === 'chats.rename' ? currentState.sessions.find(item => item.id === args.sessionId)?.title : args;
     return { args, effect: 'write', resource: { id: `workspace:${action}:${typeof args.sessionId === 'string' ? args.sessionId : ''}`, version: createHash('sha256').update(JSON.stringify(revision ?? null)).digest('hex') } };
   } });
@@ -1636,12 +1682,27 @@ async function initializeModules(): Promise<void> {
     const view = allowedModuleDocument(win, moduleId, viewId);
     if (view?.lifecycle) moduleEdits.mount({ window: win, moduleId, viewId, title: view.title });
   });
+  ipcMain.handle('modules:view:take-target', (event, moduleId: unknown, viewId: unknown) => {
+    verifySender(event);
+    if (typeof moduleId !== 'string' || typeof viewId !== 'string') return;
+    const win = moduleWindows.get(`${moduleId}:${viewId}`)?.window;
+    if (win?.webContents === event.sender && allowedModuleDocument(win, moduleId, viewId)) return moduleViewTargets.take(win, moduleId, viewId);
+  });
+  ipcMain.on('modules:view:target-result', (event, requestId: unknown, opened: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame || typeof requestId !== 'string' || typeof opened !== 'boolean') return;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win) moduleViewTargets.acknowledge(win, requestId, opened);
+  });
   ipcMain.handle('modules:list', event => { verifySender(event); return moduleHost!.list(); });
   ipcMain.handle('modules:events:status', event => { verifyPanel(event, ['settings']); return moduleHost!.getEventStatus(); });
   ipcMain.handle('modules:events:subscriptions', (event, id: unknown, topics: unknown) => { verifyPanel(event, ['settings']); return moduleHost!.setEventSubscriptions(z.string().min(1).max(80).parse(id), z.array(z.string().min(1).max(160)).max(20).parse(topics), uiOperationContext(event)); });
   ipcMain.handle('modules:attention', event => { verifySender(event); return moduleHost!.listAttention(); });
   ipcMain.handle('modules:attention:acknowledge', (event, input: unknown) => { verifySender(event); const { moduleId, ids } = attentionAcknowledgementSchema.parse(input); return moduleHost!.acknowledgeAttention(moduleId, ids); });
   ipcMain.handle('modules:set-enabled', (event, id: unknown, enabled: unknown) => { verifyPanel(event, ['settings']); if (typeof id !== 'string' || typeof enabled !== 'boolean') throw new Error('Ungültige Modulaktion.'); return moduleHost!.setEnabled(id, enabled, uiOperationContext(event)); });
+  ipcMain.handle('modules:restart', (event, moduleId: unknown) => {
+    verifyPanel(event, ['settings']);
+    return workspaceCapabilities.invoke('modules.restart', { moduleId }, uiOperationContext(event));
+  });
   ipcMain.handle('modules:open-view', (event, id: unknown, viewId: unknown) => { verifySender(event); if (typeof id !== 'string' || typeof viewId !== 'string') throw new Error('Ungültige Modulansicht.'); return moduleHost!.openView(id, viewId); });
   ipcMain.handle('modules:read-view', (event, id: unknown, viewId: unknown) => {
     verifySender(event);
@@ -1809,6 +1870,12 @@ if (hasInstanceLock) app.whenReady().then(async () => {
     catch { throw new Error('Der Link konnte nicht geöffnet werden. Prüfe die Standard-App für diesen Linktyp.'); }
   });
   ipcMain.handle('chat:mail-reference', (event, id: unknown) => { verifyPanel(event, ['chat']); return emailReferenceSummary(id); });
+  ipcMain.handle('chat:open-result', (event, raw: unknown) => {
+    verifyPanel(event, ['chat']);
+    const request = openChatResultSchema.parse(raw);
+    if (request.sessionId !== currentState.activeSessionId) throw new Error(chatText().resultMissing);
+    return workspaceCapabilities.invoke('chats.open_result', request, uiOperationContext(event));
+  });
   ipcMain.handle('chat:module-reference', (event, input: unknown) => { verifyPanel(event, ['chat']); return moduleReferenceSummary(input, { ...uiOperationContext(event), sessionId: currentState.activeSessionId }); });
   ipcMain.handle('chat:send', (event, text: unknown, emailRef: unknown, options: unknown) => { verifyPanel(event, ['chat']); return sendChat(text, emailRef, options); });
   ipcMain.handle('chat:reformulate', (event, messageId: unknown, options: unknown) => { verifyPanel(event, ['chat']); return reformulateChat(messageId, options); });

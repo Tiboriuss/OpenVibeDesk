@@ -1,5 +1,6 @@
 export const chatHostText = {
   de: {
+    resultMissing: "Dieser Treffer gehört nicht zu dieser Antwort.",
     actionResumeFirst: "Bitte zuerst den gespeicherten Auftrag über „Auftrag fortsetzen“ öffnen. Es wurde keine Aktion ausgeführt.",
     moduleHostStarting: "Die Modulverwaltung ist noch nicht bereit.",
     mailReferenceUnloaded: "Diese Mail ist nicht mehr geladen. Bitte im Postfach aktualisieren und erneut in den Chat ziehen.",
@@ -75,9 +76,10 @@ export const chatHostText = {
     rephraseFailed: "Neuformulieren fehlgeschlagen.",
     rephraseSaveFailed: "Die Neuformulierung konnte nicht auf dem Datenträger gespeichert werden. Es wurde keine Aktion ausgeführt.",
     noExecution: "Es wurde keine Aktion ausgeführt.",
-    verifyFirst: (label: string) => `„${label}“ hat noch keinen bestätigten Ausgang. Verwende zuerst „Status prüfen“ im Auftragsstatus. Der Aufruf wurde nicht wiederholt.`
+    verifyFirst: (label: string) => `„${label}“ hat noch keinen bestätigten Ausgang. Verwende zuerst „Status prüfen“ bei der Antwort. Der Aufruf wurde nicht wiederholt.`
   },
   en: {
+    resultMissing: "This result does not belong to this reply.",
     actionResumeFirst: "Select “Continue task” to open the saved task first. No action was taken.",
     moduleHostStarting: "Modules are still starting.",
     mailReferenceUnloaded: "Refresh the mailbox and drag the email into the chat again.",
@@ -153,6 +155,6 @@ export const chatHostText = {
     rephraseFailed: "Rephrasing failed.",
     rephraseSaveFailed: "Couldn’t save the rephrased reply. No action was taken.",
     noExecution: "No action was taken.",
-    verifyFirst: (label: string) => `The outcome of “${label}” is unconfirmed. Use “Check status” in the task log first. The action was not repeated.`
+    verifyFirst: (label: string) => `The outcome of “${label}” is unconfirmed. Use “Check status” below the reply first. The action was not repeated.`
   },
 };
