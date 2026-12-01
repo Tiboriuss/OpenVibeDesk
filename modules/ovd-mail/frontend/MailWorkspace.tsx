@@ -1,10 +1,10 @@
 import { useUiLocale } from '../../../src/locale';
 import { mailText } from './mail-locale';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ImapMailView } from './ImapMailView';
 import { MailQueryControls } from './MailQueryControls';
 import { useMailPreviews } from './use-mail-previews';
-import type { ImapFolder, ImapMessage, ImapPageCursor, MailAccountSummary, MailPreview, MailSearchResults } from '../../../shared/mail';
+import type { ImapFolder, ImapMessage, ImapPageCursor, MailAccountSummary, MailPreview } from '../../../shared/mail';
 import { mailMessageMetadata } from '../../../shared/mail';
 import type { MailCountRequest, MailCountResult, MailQueryRequest, MailQueryResult } from '../../../shared/mail-query';
 import { draftCollection } from '../../../shared/draft-status';
@@ -12,6 +12,18 @@ import type { Draft, MailNavigationTarget } from '../../../shared/model';
 import './mail-workspace.css';
 
 type MailOpenRequest = MailNavigationTarget & { refreshVersion: number };
+type PageStart<Cursor> = { offset: number; cursor?: Cursor };
+const firstPage = { offset: 0 };
+const maxFolderBookmarks = 100;
+
+type QueryView = {
+  key: number;
+  text: string;
+  request: MailQueryRequest;
+  result: MailQueryResult;
+  offset: number;
+};
+
 function readerBody(message: ImapMessage) {
   const { id, bodyText, bodyHtml, htmlTruncated, inlineImages, bodyLoaded, truncated } = message;
   return { id, bodyText, bodyHtml, htmlTruncated, inlineImages, bodyLoaded, truncated };
@@ -26,28 +38,39 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
   const [folders, setFolders] = useState<ImapFolder[]>([]);
   const [folder, setFolder] = useState('');
   const [messages, setMessages] = useState<ImapMessage[]>([]);
-  const [messageId, setMessageIdValue] = useState<string>();
+  const [selection, setSelection] = useState<ImapMessage>();
+  const messageId = selection?.id;
   const [selectedBody, setSelectedBody] = useState<ReturnType<typeof readerBody>>();
   const selectedId = useRef<string | undefined>(undefined);
-  const setMessageId = useCallback((id?: string) => {
-    selectedId.current = id; setMessageIdValue(id);
-    setSelectedBody(current => current?.id === id ? current : undefined);
+  const bodyRequestVersion = useRef(0);
+  const setSelectionMetadata = useCallback((message?: ImapMessage) => {
+    if (!message && selectedId.current) {
+      bodyRequestVersion.current++;
+      void window.workspace.cancelMailBody().catch(() => {});
+    }
+    selectedId.current = message?.id;
+    setSelection(message ? mailMessageMetadata(message) : undefined);
+    setSelectedBody(current => current?.id === message?.id ? current : undefined);
   }, []);
   const [bodyLoading, setBodyLoading] = useState<string>();
   const [textReadRequest, setTextReadRequest] = useState<{ emailId: string; cursor?: string; limit?: number; version: number }>();
   useEffect(() => window.workspace.onShowMailText(request => setTextReadRequest(previous => ({ ...request, version: (previous?.version ?? 0) + 1 }))), []);
-  const [searchResults, setSearchResults] = useState<MailSearchResults>();
-  const [queryResults, setQueryResults] = useState<MailQueryResult>();
-  const [queryRequest, setQueryRequest] = useState<MailQueryRequest>();
+  const [query, setQuery] = useState<QueryView>();
+  const queryResults = query?.result;
+  const folderSelection = useRef<ImapMessage | undefined>(undefined);
   const [countResult, setCountResult] = useState<MailCountResult>();
   const [queryBusy, setQueryBusy] = useState(false);
   const [queryLoadingMore, setQueryLoadingMore] = useState(false);
-  const [searchLoading, setSearchLoading] = useState(false);
   const [pendingSearchQuery, setPendingSearchQuery] = useState('');
   const searchVersion = useRef(0);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [nextCursor, setNextCursor] = useState<ImapPageCursor>();
+  // Keep only the current page of rows. Bookmarks contain small opaque cursors.
+  const [folderTrail, setFolderTrail] = useState<PageStart<ImapPageCursor>[]>([firstPage]);
+  const folderPage = folderTrail[folderTrail.length - 1];
+  const [failedPage, setFailedPage] = useState<'query' | 'folder'>();
+  const pageFailed = failedPage === (query ? 'query' : 'folder');
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const refreshVersion = useRef(0);
@@ -55,68 +78,92 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
   const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [foldersLoadedFor, setFoldersLoadedFor] = useState('');
   const [messagesLoadedFor, setMessagesLoadedFor] = useState<{ accountId: string; folder: string }>();
+  const [incomingOpen, setIncomingOpen] = useState<MailNavigationTarget>();
   const [pendingOpen, setPendingOpen] = useState<MailOpenRequest>();
   const [focusVersion, setFocusVersion] = useState(0);
   const currentFolder = useRef({ accountId, folder });
   const listVersion = useRef(0);
   const loadMoreBusy = useRef(false);
   const pendingLookup = useRef<string | undefined>(undefined);
-  const bodyRequestVersion = useRef(0);
-  useEffect(() => () => { bodyRequestVersion.current++; void window.workspace.cancelMailBody().catch(() => {}); }, [mode, accountId, folder]);
-  const inboxRefreshBusy = useRef(false);
-  const liveView = useRef({ mode, accountId, folder, loading, searching: false });
-  liveView.current = { mode, accountId, folder, loading, searching: !!(searchResults || queryResults || searchLoading || queryBusy) };
+  useEffect(() => () => { bodyRequestVersion.current++; void window.workspace.cancelMailBody().catch(() => {}); }, []);
   currentFolder.current = { accountId, folder };
+  const visibleMessages = queryResults?.messages ?? messages;
+  const selectedMessage = selection && selectedBody?.id === selection.id ? { ...selection, ...selectedBody } : selection;
 
-  const visibleMessages = queryResults?.messages ?? searchResults?.messages ?? messages;
-  // Lists hold metadata only. Exactly one payload is owned by the reader and
-  // released when selection changes, instead of accumulating HTML/CID copies.
-  const readerMessages = selectedBody?.id === messageId ? visibleMessages.map(message => message.id === messageId ? { ...message, ...selectedBody } : message) : visibleMessages;
   const applyPreviews = useCallback((previews: MailPreview[]) => {
     const byId = new Map(previews.map(item => [item.emailId, item.preview]));
     const merge = (items: ImapMessage[]) => items.map(item => byId.has(item.id) ? { ...item, preview: byId.get(item.id)! } : item);
     setMessages(merge);
-    setSearchResults(current => current ? { ...current, messages: merge(current.messages) } : current);
-    setQueryResults(current => current ? { ...current, messages: merge(current.messages) } : current);
+    setQuery(current => current && { ...current, result: { ...current.result, messages: merge(current.result.messages) } });
   }, []);
-  const onVisibleMessages = useMailPreviews(visibleMessages, mode === 'real' && !loading && !searchLoading && !queryBusy,
+  const onVisibleMessages = useMailPreviews(visibleMessages, mode === 'real' && !loading && !queryBusy,
     JSON.stringify([accountId, folder, refresh, searchVersion.current, visibleMessages.map(message => message.id)]), applyPreviews);
 
-  useEffect(() => window.workspace.onMailMessageChanged(message => {
+  const updateMessage = useCallback((message: ImapMessage) => {
     const metadata = mailMessageMetadata(message);
-    setMessages(items => items.map(item => item.id === message.id ? metadata : item));
-    setSearchResults(current => current ? { ...current, messages: current.messages.map(item => item.id === message.id ? metadata : item) } : current);
-    setQueryResults(current => current ? { ...current, messages: current.messages.map(item => item.id === message.id ? metadata : item) } : current);
-    if (message.bodyLoaded && selectedId.current === message.id) setSelectedBody(readerBody(message));
-  }), []);
-  useEffect(() => window.workspace.onMailSearchResults(results => { searchVersion.current++; setSearchResults(results); setQueryResults(undefined); setQueryRequest(undefined); setCountResult(undefined); setQueryBusy(false); setSearchLoading(false); setMode('real'); setMessageId(undefined); setBodyLoading(undefined); setError(''); setPendingOpen(undefined); }), []);
-  useEffect(() => window.workspace.onMailQueryResults(({ result, request }) => { searchVersion.current++; setQueryResults(result); setQueryRequest(request); setCountResult(undefined); setSearchResults(undefined); setQueryBusy(false); setQueryLoadingMore(false); setSearchLoading(false); setMode('real'); setMessageId(undefined); setBodyLoading(undefined); setError(''); setPendingOpen(undefined); }), []);
-  useEffect(() => {
-    let mounted = true;
-    const unsubscribe = window.workspace.onMailInboxChanged(({ accountId: changed }) => {
-      const view = liveView.current;
-      // Background arrival must not navigate away from a search, another folder
-      // or the reader. Refresh metadata in place only for the visible Inbox.
-      if (inboxRefreshBusy.current || view.mode !== 'real' || view.loading || view.searching || view.accountId !== changed || view.folder.toLowerCase() !== 'inbox') return;
-      const version = listVersion.current, search = searchVersion.current;
-      inboxRefreshBusy.current = true;
-      void window.workspace.listMailMessages(view.accountId, view.folder).then(page => {
-        if (!mounted || listVersion.current !== version || searchVersion.current !== search || liveView.current.accountId !== view.accountId || liveView.current.folder !== view.folder || liveView.current.searching || liveView.current.mode !== 'real') return;
-        setMessages(items => {
-          const validity = page.messages[0]?.uidValidity;
-          const retained = validity ? items.filter(item => item.uidValidity === validity) : items;
-          const byId = new Map(retained.map(item => [item.id, item]));
-          for (const message of page.messages) byId.set(message.id, message);
-          return [...byId.values()].sort((a, b) => b.uid - a.uid).slice(0, 500);
-        });
-        setNextCursor(previous => previous?.uidValidity === page.messages[0]?.uidValidity ? previous : page.nextCursor);
-      }).catch(() => {
-        if (mounted && listVersion.current === version && liveView.current.accountId === view.accountId && liveView.current.folder === view.folder) setError(copy.inboxRefreshFailed);
-      }).finally(() => { inboxRefreshBusy.current = false; });
+    const replace = (items: ImapMessage[]) => items.map(item => item.id === message.id ? metadata : item);
+    setMessages(replace);
+    setQuery(current => current && { ...current, result: { ...current.result, messages: replace(current.result.messages) } });
+    if (selectedId.current === message.id) {
+      setSelection(metadata);
+      if (message.bodyLoaded) setSelectedBody(readerBody(message));
+    }
+  }, []);
+  useEffect(() => window.workspace.onMailMessageChanged(updateMessage), [updateMessage]);
+
+  const presentQuery = useEffectEvent(({ result, request }: { result: MailQueryResult; request: MailQueryRequest }) => {
+    const version = ++searchVersion.current;
+    if (!query) folderSelection.current = selection;
+    setQuery(current => {
+      const continuation = current && request.cursor && [current.result.nextCursor, current.result.previousCursor, current.request.cursor].includes(request.cursor);
+      return { key: continuation ? current.key : version, text: request.filter?.text ?? '', result, request, offset: result.offset ?? 0 };
     });
-    return () => { mounted = false; unsubscribe(); };
+    setIncomingOpen(undefined);
+    setFailedPage(undefined); pendingLookup.current = undefined;
+    setPendingSearchQuery(''); setCountResult(undefined); setQueryBusy(false); setQueryLoadingMore(false);
+    setMode('real'); setSelectionMetadata(); setBodyLoading(undefined); setError(''); setPendingOpen(undefined);
+  });
+  useEffect(() => {
+    const unsubscribe = window.workspace.onMailQueryResults(event => presentQuery(event));
+    return () => { searchVersion.current++; pendingLookup.current = undefined; unsubscribe(); };
   }, []);
 
+  const inboxChanged = useEffectEvent((changed: string) => {
+    // Older pages have a stable UID boundary. New arrivals belong on page one.
+    if (mode === 'real' && !query && !queryBusy && !loading && !loadingMore && !folderPage.cursor
+      && accountId === changed && folder.toLowerCase() === 'inbox') void fetchFolderPage(folderTrail, 'background');
+  });
+  useEffect(() => window.workspace.onMailInboxChanged(({ accountId }) => inboxChanged(accountId)), []);
+
+  const openRequested = useEffectEvent((request: MailNavigationTarget) => {
+    pendingLookup.current = undefined;
+    const found = request.messageId && visibleMessages.find(row => row.id === request.messageId);
+    if (request.messageId && !request.refresh && (found || query)) {
+      setMode('real'); setPendingOpen(undefined);
+      const show = (message: ImapMessage) => { selectMessage(message); setFocusVersion(value => value + 1); };
+      if (found) show(found);
+      else {
+        const token = crypto.randomUUID(); pendingLookup.current = token;
+        void window.workspace.getCachedMail(request.accountId, request.folder, request.messageId).then(message => {
+          if (pendingLookup.current === token) show(message);
+        }).catch(reason => {
+          if (pendingLookup.current === token) setError(reason instanceof Error ? reason.message : copy.messageGone);
+        }).finally(() => { if (pendingLookup.current === token) pendingLookup.current = undefined; });
+      }
+      return;
+    }
+    const version = request.refresh ? ++refreshVersion.current : refreshVersion.current;
+    clearSearch(false); setMode('real'); setPendingOpen({ ...request, refreshVersion: version });
+    setAccountId(request.accountId);
+    if (request.refresh) setRefresh(version);
+  });
+  // IPC can replay both a results page and an open request during mount.
+  // Resolve the target against the committed page even when React batches both.
+  useEffect(() => {
+    if (!incomingOpen) return;
+    setIncomingOpen(undefined);
+    openRequested(incomingOpen);
+  }, [incomingOpen]);
   useEffect(() => {
     let mounted = true;
     const load = (changed = false) => void window.workspace.listMailAccounts().then(items => {
@@ -129,18 +176,13 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
         // Updates keep account IDs. Reload the visible mailbox with its new
         // connection details instead of retaining messages from the old config.
         searchVersion.current++;
-        setSearchResults(undefined); setQueryResults(undefined); setQueryRequest(undefined); setCountResult(undefined); setQueryBusy(false); setSearchLoading(false);
-        setPendingOpen(undefined); setMessageId(undefined); setBodyLoading(undefined);
+        setQuery(undefined); folderSelection.current = undefined; setCountResult(undefined); setQueryBusy(false); setQueryLoadingMore(false); setPendingSearchQuery('');
+        setPendingOpen(undefined); setSelectionMetadata(); setBodyLoading(undefined);
         setRefresh(++refreshVersion.current);
       }
     }).catch(() => { if (mounted) { setAccountsLoaded(true); setError(copy.accountsFailed); setMode('real'); setPendingOpen(undefined); } });
     const unsubscribe = window.workspace.onMailAccountsChanged(() => load(true));
-    const unsubscribeReal = window.workspace.onShowRealMail(request => {
-      const version = request.refresh ? ++refreshVersion.current : refreshVersion.current;
-      searchVersion.current++; setSearchResults(undefined); setQueryResults(undefined); setQueryRequest(undefined); setCountResult(undefined); setQueryBusy(false); setSearchLoading(false); setMode('real'); setError(''); setPendingOpen({ ...request, refreshVersion: version }); setAccountId(request.accountId);
-      if (!request.messageId) { setMessageId(undefined); setBodyLoading(undefined); }
-      if (request.refresh) setRefresh(version);
-    });
+    const unsubscribeReal = window.workspace.onShowRealMail(setIncomingOpen);
     load();
     return () => { mounted = false; unsubscribe(); unsubscribeReal(); };
   }, []);
@@ -149,7 +191,9 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
     if (!accountId) { setFolders([]); setFolder(''); setMessages([]); setFoldersLoadedFor(''); setMessagesLoadedFor(undefined); return; }
     const previousFolder = foldersLoadedFor === accountId ? currentFolder.current.folder : '';
     let active = true;
-    setLoading(true); setError(''); setFolders([]); setMessages([]); setMessageId(undefined); setBodyLoading(undefined); setFolder(''); setFoldersLoadedFor(''); setMessagesLoadedFor(undefined);
+    setLoading(true); setFolders([]); setMessages([]);
+    if (!query) { setError(''); setSelectionMetadata(); setBodyLoading(undefined); }
+    setFolder(''); setFoldersLoadedFor(''); setMessagesLoadedFor(undefined);
     void window.workspace.listMailFolders(accountId).then(items => {
       if (!active) return;
       setFolders(items);
@@ -164,35 +208,54 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
 
   useEffect(() => {
     const version = ++listVersion.current;
-    setNextCursor(undefined); setLoadingMore(false); loadMoreBusy.current = false;
+    setFolderTrail([firstPage]); setNextCursor(undefined); setFailedPage(undefined); setLoadingMore(false); loadMoreBusy.current = false;
     if (!accountId || !folder) return;
     let active = true;
-    setLoading(true); setError(''); setMessages([]); setMessageId(undefined); setBodyLoading(undefined); setMessagesLoadedFor(undefined);
+    setLoading(true); setMessages([]); setMessagesLoadedFor(undefined);
+    if (!query) { setError(''); setSelectionMetadata(); setBodyLoading(undefined); }
     void window.workspace.listMailMessages(accountId, folder).then(page => { if (active && listVersion.current === version) { setMessages(page.messages); setNextCursor(page.nextCursor); setMessagesLoadedFor({ accountId, folder }); setLoading(false); } })
       .catch(reason => { if (active) { setError(reason instanceof Error ? reason.message : copy.messagesFailed); setLoading(false); setPendingOpen(undefined); } });
-    return () => { active = false; };
+    return () => { active = false; listVersion.current++; };
   }, [accountId, folder]);
 
-  const loadMore = async () => {
-    if (!nextCursor || loadMoreBusy.current || loading) return;
-    const version = listVersion.current;
-    loadMoreBusy.current = true; setLoadingMore(true); setError('');
+  async function fetchFolderPage(trail: PageStart<ImapPageCursor>[], action: 'page' | 'refresh' | 'background' = 'page') {
+    if (loadMoreBusy.current || loading || !accountId || !folder) return;
+    const version = ++listVersion.current;
+    loadMoreBusy.current = true;
+    if (action !== 'background') { setLoadingMore(true); setError(''); }
     try {
-      const page = await window.workspace.listMailMessages(accountId, folder, nextCursor);
+      if (action === 'refresh') {
+        const updated = await window.workspace.listMailFolders(accountId);
+        if (version !== listVersion.current) return;
+        setFolders(updated);
+        if (!updated.some(item => item.selectable && item.path === folder)) {
+          setFolder(updated.find(item => item.selectable)?.path ?? '');
+          setMessages([]); setMessagesLoadedFor(undefined); setSelectionMetadata(); setBodyLoading(undefined);
+          setError(copy.folderRemoved);
+          return;
+        }
+      }
+      const start = trail[trail.length - 1];
+      const page = await window.workspace.listMailMessages(accountId, folder, start.cursor);
       if (listVersion.current !== version) return;
-      setMessages(previous => {
-        const byId = new Map(previous.map(message => [message.id, message]));
-        for (const message of page.messages) if (!byId.has(message.id)) byId.set(message.id, message);
-        return [...byId.values()].sort((a, b) => b.uid - a.uid).slice(-500);
-      });
-      setNextCursor(page.nextCursor);
+      setMessages(page.messages); setNextCursor(page.nextCursor); setFolderTrail(trail);
+      setFailedPage(current => current === 'folder' ? undefined : current);
+      const refreshed = page.messages.find(row => row.id === selectedId.current);
+      if (refreshed) setSelectionMetadata(refreshed);
+      else if (selection && selection.id === selectedId.current && page.messages.length
+        && selection.folder === folder && selection.accountId === accountId && selection.uidValidity !== page.messages[0].uidValidity) {
+        setSelectionMetadata(); setError(copy.messageGone);
+      }
     } catch (reason) {
-      if (listVersion.current === version) setError(reason instanceof Error ? reason.message : copy.olderFailed);
+      if (version === listVersion.current) {
+        setFailedPage('folder');
+        const paging = trail[trail.length - 1].cursor || folderPage.cursor;
+        setError(paging ? copy.pageUnavailable : reason instanceof Error ? reason.message : copy.messagesFailed);
+      }
     } finally {
-      if (listVersion.current === version) { loadMoreBusy.current = false; setLoadingMore(false); }
+      if (version === listVersion.current) { loadMoreBusy.current = false; setLoadingMore(false); }
     }
-  };
-
+  }
   useEffect(() => {
     const accountAvailable = accounts.some(account => account.id === accountId);
     const folderAvailable = foldersLoadedFor === accountId && folders.some(item => item.path === folder && item.selectable);
@@ -200,35 +263,27 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
       window.workspace.reportMailView(null);
       return;
     }
-    const searchSelection = (queryResults?.messages ?? searchResults?.messages)?.find(message => message.id === messageId);
-    if (mode === 'real' && searchSelection?.accountId && searchSelection.folder) { window.workspace.reportMailView({ accountId: searchSelection.accountId, folder: searchSelection.folder, messageId: searchSelection.id }); return; }
-    const messagesMatch = messagesLoadedFor?.accountId === accountId && messagesLoadedFor.folder === folder;
-    const selected = mode === 'real' && messagesMatch && messages.some(message => message.id === messageId) ? messageId : undefined;
-    window.workspace.reportMailView({ accountId, folder, ...(selected ? { messageId: selected } : {}) });
-  }, [mode, accounts, accountId, folder, folders, foldersLoadedFor, messages, messagesLoadedFor, messageId, searchResults, queryResults]);
+    const selected = mode === 'real' ? selection : undefined;
+    window.workspace.reportMailView(selected ? {
+      accountId: selected.accountId ?? accountId, folder: selected.folder ?? folder, messageId: selected.id
+    } : { accountId, folder });
+  }, [mode, accounts, accountId, folder, folders, foldersLoadedFor, selection]);
   useEffect(() => () => window.workspace.reportMailView(null), []);
 
   const openSettings = () => void window.workspace.openMailSettings().catch(reason => setError(String(reason)));
-  const openDraft = (messageId?: string) => void window.workspace.createMailDraft((queryResults?.messages ?? searchResults?.messages)?.find(message => message.id === messageId)?.accountId ?? accountId, messageId).catch(reason => setError(String(reason)));
-  const selectMessage = (id: string) => {
-    const version = ++bodyRequestVersion.current;
+  const openDraft = (message?: ImapMessage) => void window.workspace.createMailDraft(message?.accountId ?? accountId, message?.id).catch(reason => setError(String(reason)));
+  function selectMessage(selected: ImapMessage) {
+    const id = selected.id, version = ++bodyRequestVersion.current;
     void window.workspace.cancelMailBody().catch(() => {});
-    setMessageId(id); setBodyLoading(undefined);
-    const selected = (queryResults?.messages ?? searchResults?.messages ?? messages).find(message => message.id === id);
-    if (!selected || (selectedBody?.id === id && selectedBody.bodyLoaded)) return;
-    const before = { accountId, folder };
+    setSelectionMetadata(selected); setBodyLoading(undefined);
+    if (selectedBody?.id === id && selectedBody.bodyLoaded) return;
     setBodyLoading(id); setError('');
     void window.workspace.loadMailBody(id).then(message => {
-      if (version === bodyRequestVersion.current && selectedId.current === id && currentFolder.current.accountId === before.accountId && currentFolder.current.folder === before.folder) {
-        setSelectedBody(readerBody(message));
-        const metadata = mailMessageMetadata(message);
-        setMessages(items => items.map(item => item.id === id ? metadata : item));
-        setSearchResults(current => current ? { ...current, messages: current.messages.map(item => item.id === id ? metadata : item) } : current);
-        setQueryResults(current => current ? { ...current, messages: current.messages.map(item => item.id === id ? metadata : item) } : current);
-      }
-    }).catch(reason => { if (version === bodyRequestVersion.current && currentFolder.current.accountId === before.accountId && currentFolder.current.folder === before.folder) setError(reason instanceof Error ? reason.message : copy.messageFailed); })
-      .finally(() => { if (version === bodyRequestVersion.current) setBodyLoading(current => current === id ? undefined : current); });
-  };
+      if (version === bodyRequestVersion.current && selectedId.current === id) updateMessage(message);
+    }).catch(reason => {
+      if (version === bodyRequestVersion.current && selectedId.current === id) setError(reason instanceof Error ? reason.message : copy.messageFailed);
+    }).finally(() => { if (version === bodyRequestVersion.current) setBodyLoading(current => current === id ? undefined : current); });
+  }
   useEffect(() => {
     if (!pendingOpen || !accountsLoaded) return;
     if (!accounts.some(account => account.id === pendingOpen.accountId)) { setError(copy.accountRemoved); setPendingOpen(undefined); return; }
@@ -236,61 +291,101 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
     if (!folders.some(item => item.path === pendingOpen.folder && item.selectable)) { setError(copy.folderRemoved); setPendingOpen(undefined); return; }
     if (folder !== pendingOpen.folder) { setFolder(pendingOpen.folder); return; }
     if (messagesLoadedFor?.accountId !== accountId || messagesLoadedFor.folder !== folder) return;
-    if (!pendingOpen.messageId) { setMessageId(undefined); setBodyLoading(undefined); setPendingOpen(undefined); return; }
-    if (!messages.some(message => message.id === pendingOpen.messageId)) {
-      const target = pendingOpen;
-      const key = `${target.accountId}\n${target.folder}\n${target.messageId}`;
-      if (pendingLookup.current === key) return;
-      pendingLookup.current = key;
-      void window.workspace.getCachedMail(target.accountId, target.folder, target.messageId!).then(message => {
-        if (pendingLookup.current !== key || currentFolder.current.accountId !== target.accountId || currentFolder.current.folder !== target.folder) return;
-        setMessages(previous => [...previous.filter(item => item.id !== message.id), message].sort((a, b) => b.uid - a.uid));
-      }).catch(reason => {
-        if (pendingLookup.current === key && currentFolder.current.accountId === target.accountId && currentFolder.current.folder === target.folder) {
-          setError(reason instanceof Error ? reason.message : copy.messageGone);
-          setPendingOpen(current => current === target ? undefined : current);
-        }
-      }).finally(() => { if (pendingLookup.current === key) pendingLookup.current = undefined; });
-      return;
-    }
-    selectMessage(pendingOpen.messageId);
-    setFocusVersion(value => value + 1);
-    setPendingOpen(undefined);
+    if (!pendingOpen.messageId) { setSelectionMetadata(); setBodyLoading(undefined); setPendingOpen(undefined); return; }
+    const present = (message: ImapMessage) => {
+      selectMessage(message);
+      setFocusVersion(value => value + 1); setPendingOpen(undefined);
+    };
+    const row = messages.find(message => message.id === pendingOpen.messageId);
+    if (row) { present(row); return; }
+    // A direct Chat link can point outside this page. Pin one reader record
+    // without changing the mailbox page, its cursor or the order of its rows.
+    const target = pendingOpen;
+    const key = JSON.stringify([target.accountId, target.folder, target.messageId]);
+    if (pendingLookup.current === key) return;
+    pendingLookup.current = key;
+    void window.workspace.getCachedMail(target.accountId, target.folder, target.messageId!).then(message => {
+      if (pendingLookup.current === key && currentFolder.current.accountId === target.accountId && currentFolder.current.folder === target.folder) present(message);
+    }).catch(reason => {
+      if (pendingLookup.current === key) {
+        setError(reason instanceof Error ? reason.message : copy.messageGone); setPendingOpen(undefined);
+      }
+    }).finally(() => { if (pendingLookup.current === key) pendingLookup.current = undefined; });
   }, [pendingOpen, accountsLoaded, accounts, accountId, folder, folders, foldersLoadedFor, foldersLoadedVersion, messages, messagesLoadedFor]);
-  const clearSearch = () => { searchVersion.current++; setSearchResults(undefined); setQueryResults(undefined); setQueryRequest(undefined); setCountResult(undefined); setQueryBusy(false); setQueryLoadingMore(false); setSearchLoading(false); setMessageId(undefined); setBodyLoading(undefined); setError(''); };
-  const searchMail = async (query: string) => {
-    if (!query.trim()) { clearSearch(); return; }
-    const version = ++searchVersion.current; setPendingSearchQuery(query.trim()); setSearchLoading(true); setQueryResults(undefined); setQueryRequest(undefined); setCountResult(undefined); setQueryBusy(false); setMode('real'); setError(''); setPendingOpen(undefined);
-    try { const results = await window.workspace.searchMail({ query: query.trim(), ...(accountId ? { accountId } : {}), limit: 50 }); if (version === searchVersion.current) { setSearchResults(results); setMessageId(undefined); } }
-    catch (reason) { if (version === searchVersion.current) setError(reason instanceof Error ? reason.message : copy.searchFailed); }
-    finally { if (version === searchVersion.current) setSearchLoading(false); }
-  };
-  const queryMail = async (request: MailQueryRequest) => {
+
+  function clearSearch(restore = true) {
+    searchVersion.current++; pendingLookup.current = undefined; setIncomingOpen(undefined); setPendingOpen(undefined);
+    setFailedPage(undefined); setQuery(undefined); setPendingSearchQuery(''); setCountResult(undefined); setQueryBusy(false); setQueryLoadingMore(false);
+    if (query || !restore) { setSelectionMetadata(); setBodyLoading(undefined); }
+    setError('');
+    const previous = folderSelection.current;
+    folderSelection.current = undefined;
+    if (restore && previous) selectMessage(previous);
+  }
+  async function queryMail(request: MailQueryRequest, text = '') {
     const version = ++searchVersion.current;
-    setQueryBusy(true); setQueryLoadingMore(false); setSearchLoading(false); setMode('real'); setError(''); setPendingOpen(undefined);
+    setQueryBusy(true); setQueryLoadingMore(false); setPendingSearchQuery(text); setMode('real'); setError(''); setPendingOpen(undefined); pendingLookup.current = undefined;
     try {
       const result = await window.workspace.queryMail(request);
       if (version !== searchVersion.current) return;
-      setQueryResults(result); setQueryRequest(request); setCountResult(undefined); setSearchResults(undefined); setMessageId(undefined); setBodyLoading(undefined);
-    } finally { if (version === searchVersion.current) setQueryBusy(false); }
-  };
+      if (!query) folderSelection.current = selection;
+      setQuery({ key: version, request: result.request ?? request, result, text, offset: result.offset ?? 0 });
+      setCountResult(undefined); setSelectionMetadata(); setBodyLoading(undefined); setFailedPage(undefined);
+    } catch (reason) {
+      if (version === searchVersion.current) throw reason;
+    } finally { if (version === searchVersion.current) { setQueryBusy(false); setPendingSearchQuery(''); } }
+  }
+  function searchMail(text: string) {
+    const value = text.trim();
+    if (!value) { clearSearch(); return; }
+    void queryMail({ ...(accountId ? { accountId } : {}), allFolders: true, filter: { text: value }, sort: 'received_desc', limit: 50 }, value)
+      .catch(reason => setError(reason instanceof Error ? reason.message : copy.searchFailed));
+  }
   const countMail = async (request: MailCountRequest) => {
     const version = ++searchVersion.current;
-    setQueryBusy(true); setQueryLoadingMore(false); setSearchLoading(false); setError('');
+    setQueryBusy(true); setQueryLoadingMore(false); setPendingSearchQuery(''); setError('');
     try { const result = await window.workspace.countMail(request); if (version === searchVersion.current) setCountResult(result); }
     finally { if (version === searchVersion.current) setQueryBusy(false); }
   };
-  const loadMoreQuery = async () => {
-    if (!queryRequest || !queryResults?.nextCursor || queryLoadingMore || queryBusy) return;
-    const version = searchVersion.current;
+  async function fetchQueryPage(cursor?: string) {
+    if (!query || queryLoadingMore || queryBusy) return;
+    const version = ++searchVersion.current;
     setQueryLoadingMore(true); setError('');
     try {
-      const result = await window.workspace.queryMail({ ...queryRequest, cursor: queryResults.nextCursor });
+      const request = { ...query.request, cursor };
+      const result = await window.workspace.queryMail(request);
       if (version !== searchVersion.current) return;
-      setQueryResults(previous => previous ? { ...result, messages: [...new Map([...previous.messages, ...result.messages].map(message => [message.id, message])).values()].slice(0, 500) } : result);
-    } catch (reason) { if (version === searchVersion.current) setError(reason instanceof Error ? reason.message : copy.moreFailed); }
-    finally { if (version === searchVersion.current) setQueryLoadingMore(false); }
-  };
+      setQuery({ ...query, request, result, offset: result.offset ?? 0 }); setCountResult(undefined); setFailedPage(undefined);
+      const refreshed = result.messages.find(row => row.id === selectedId.current);
+      if (refreshed) setSelectionMetadata(refreshed);
+    } catch (reason) {
+      if (version === searchVersion.current) {
+        setFailedPage('query');
+        setError(cursor || query.offset ? copy.pageUnavailable : reason instanceof Error ? reason.message : copy.queryRefreshFailed);
+      }
+    } finally { if (version === searchVersion.current) setQueryLoadingMore(false); }
+  }
+  function nextPage() {
+    if (query?.result.nextCursor) {
+      void fetchQueryPage(query.result.nextCursor);
+    } else if (!query && nextCursor) {
+      const bookmarks = folderTrail.slice(1 - maxFolderBookmarks);
+      void fetchFolderPage([...bookmarks, { offset: folderPage.offset + messages.length, cursor: nextCursor }]);
+    }
+  }
+  function previousPage() {
+    if (query && query.offset > 0) void fetchQueryPage(pageFailed ? undefined : query.result.previousCursor);
+    else if (!query && folderPage.offset > 0) void fetchFolderPage(pageFailed || folderTrail.length === 1 ? [firstPage] : folderTrail.slice(0, -1));
+  }
+  // The first page has no cursor. From the second page it is still an ordinary step back.
+  const previousIsFirst = pageFailed || (query
+    ? query.offset > (query.request.limit ?? 10) && !query.result.previousCursor
+    : folderPage.offset > 0 && folderTrail.length === 1);
+  function refreshView() {
+    if (query) void fetchQueryPage(query.request.cursor);
+    else if (accountId && folder && messagesLoadedFor) void fetchFolderPage(folderTrail, 'refresh');
+    else { setPendingOpen(undefined); setRefresh(++refreshVersion.current); }
+  }
   const changeRead = async (message: ImapMessage) => {
     const before = { accountId, folder };
     await window.workspace.setMailRead(message.id, !message.read);
@@ -332,24 +427,26 @@ export function MailWorkspace({ drafts, largeText }: { drafts: Draft[]; largeTex
   return <div className="mail-workspace">
     <div className="mail-workspace-content">
       {mode === 'loading' ? <div className="mail-workspace-loading">{copy.accountsLoading}</div> :
-        <ImapMailView largeText={largeText} accounts={accounts} folders={folders} messages={readerMessages} selectedAccountId={accountId} selectedFolder={folder} selectedMessageId={messageId} onVisibleMessages={onVisibleMessages}
-          dateBasis={queryResults && (queryRequest?.sort ?? queryResults.request?.sort ?? 'received_desc').startsWith('received') ? 'received' : 'sent'}
+        <ImapMailView largeText={largeText} accounts={accounts} folders={folders} messages={visibleMessages} selectedMessage={selectedMessage} selectedAccountId={accountId} selectedFolder={folder} selectedMessageId={messageId} onVisibleMessages={onVisibleMessages}
+          dateBasis={queryResults && (query?.request.sort ?? queryResults.request?.sort ?? 'received_desc').startsWith('received') ? 'received' : 'sent'}
           queryControls={<MailQueryControls accounts={accounts} folders={folders} accountId={accountId} folder={folder} hidden={mode === 'drafts'} busy={queryBusy || queryLoadingMore} summary={countResult ?? queryResults} onQuery={queryMail} onCount={countMail} onReset={clearSearch}/>}
-          searchState={queryResults ? { title: copy.mailQuery, query: '', description: copy.combinedFilters, total: queryResults.count, countExact: queryResults.countExact, complete: queryResults.complete, hasMore: queryResults.hasMore, scope: queryResults.scope, loading: queryBusy } : searchResults ? { query: searchResults.query, total: searchResults.total, hasMore: searchResults.hasMore, scope: searchResults.scope + (searchResults.foldersRemaining ? ` · ${copy.remainingFolders(searchResults.foldersRemaining)}` : '') + (searchResults.warnings?.length ? " " + copy.someUnreachable : ''), loading: searchLoading } : searchLoading ? { query: pendingSearchQuery, total: 0, hasMore: false, scope: copy.searchRunning, loading: true } : undefined}
-          onSearch={query => void searchMail(query)} onClearSearch={clearSearch} focusVersion={focusVersion}
-          loading={queryResults ? queryBusy : searchResults ? searchLoading : loading || searchLoading || queryBusy}
-          loadingMore={queryResults ? queryLoadingMore : loadingMore}
-          hasMore={queryResults ? !!queryResults.nextCursor && queryResults.messages.length < 500 : !searchResults && !!nextCursor}
-          onLoadMore={() => void (queryResults ? loadMoreQuery() : loadMore())}
+          searchState={queryResults ? { title: query?.text ? undefined : copy.mailQuery, query: query?.text ?? '', description: query?.text ? undefined : copy.combinedFilters, total: queryResults.count, countExact: queryResults.countExact, complete: queryResults.complete, hasMore: queryResults.hasMore, scope: queryResults.scope, loading: queryBusy } : pendingSearchQuery ? { query: pendingSearchQuery, total: 0, hasMore: false, scope: copy.searchRunning, loading: true } : undefined}
+          listKey={query ? `query:${query.key}` : JSON.stringify([accountId, folder])} pageOffset={query?.offset ?? folderPage.offset}
+          onSearch={searchMail} onClearSearch={clearSearch} focusVersion={focusVersion}
+          loading={query ? queryBusy : loading || queryBusy}
+          loadingMore={query ? queryLoadingMore : loadingMore}
+          hasMore={!!(query ? query.result.nextCursor : nextCursor)} onLoadMore={nextPage}
+          onPreviousPage={(query?.offset ?? folderPage.offset) > 0 ? previousPage : undefined}
+          previousIsFirst={previousIsFirst}
           bodyLoading={bodyLoading === messageId} error={error} textReadRequest={textReadRequest}
-          onAccount={id => { clearSearch(); setPendingOpen(undefined); setMode('real'); setAccountId(id); }}
-          onFolder={path => { clearSearch(); setPendingOpen(undefined); setMode('real'); setFolder(path); }}
-          onSelect={id => { setPendingOpen(undefined); selectMessage(id); }}
-          onRefresh={() => { if (queryResults && queryRequest) { void queryMail({ ...queryRequest, cursor: undefined }).catch(reason => setError(reason instanceof Error ? reason.message : copy.queryRefreshFailed)); return; } if (searchResults) { void searchMail(searchResults.query); return; } setPendingOpen(undefined); refreshVersion.current++; setRefresh(refreshVersion.current); }}
-          onSettings={openSettings} onCompose={accountId ? () => openDraft() : undefined} onReply={message => openDraft(message.id)} onToggleRead={changeRead}
+          onAccount={id => { clearSearch(false); setPendingOpen(undefined); setMode('real'); setAccountId(id); }}
+          onFolder={path => { clearSearch(false); setPendingOpen(undefined); setMode('real'); setFolder(path); }}
+          onSelect={id => { setPendingOpen(undefined); pendingLookup.current = undefined; const row = visibleMessages.find(message => message.id === id); if (row) selectMessage(row); }}
+          onRefresh={refreshView}
+          onSettings={openSettings} onCompose={accountId ? () => openDraft() : undefined} onReply={openDraft} onToggleRead={changeRead}
           onDownloadAttachment={async (message, index) => { await window.workspace.downloadMailAttachment(message.id, index); }}
           onDisplay={async (id, patch) => { await window.workspace.setMailDisplay(id, patch); }} onOpenLink={(id, url) => window.workspace.openMailLink(id, url)}
-          onDrafts={() => { clearSearch(); setPendingOpen(undefined); setMode('drafts'); }} draftCount={editableDrafts.length} draftsSelected={mode === 'drafts'} draftsView={draftsView}/>}
+          onDrafts={() => { clearSearch(false); setPendingOpen(undefined); setMode('drafts'); }} draftCount={editableDrafts.length} draftsSelected={mode === 'drafts'} draftsView={draftsView}/>}
     </div>
   </div>;
 }

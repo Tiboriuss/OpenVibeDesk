@@ -1,6 +1,6 @@
 # Settings design
 
-[Documentation index](README.md) · [Architecture](architecture.md) · [Brand guide](brand.md) · [Mail design](mail-design.md) · [Building modules](../CONTRIBUTING.md#building-modules)
+[Documentation index](README.md) · [Architecture](architecture.md) · [Desktop interaction rules](desktop-interaction.md) · [Brand guide](brand.md) · [Mail design](mail-design.md) · [Building modules](../CONTRIBUTING.md#building-modules)
 
 The settings concept comes from the shared user-supplied design guide: a compact desktop interface informed by the task-focused navigation of Raycast and VS Code. Show current state and frequently used options first; reveal detail when needed.
 
@@ -15,7 +15,7 @@ This is a continuing product contract. **Current implementation** notes describe
 - Use clear labels and short help text. Reveal technical detail when useful. Support keyboard operation, visible focus and accessible icon labels.
 - Keep persistent help tied to the current task or a setting the user can change. Put migration history and background implementation details in documentation rather than adding unrelated information groups.
 
-**Current implementation:** [SettingsView](../src/SettingsView.tsx) combines core categories with available module contributions from the [frontend registry](../src/module-registry.tsx). The core covers AI connection/access, Agent, display, OVD-Bar appearance/behavior, Diagnostics, app Updates and module management. Mail and MCP contribute their own settings through their manifests and frontend adapters. The category list scrolls independently in wide windows; narrow windows use horizontal navigation. Groups and responsive navigation are present; this is not a claim of a completed accessibility audit for every control.
+**Current implementation:** [SettingsView](../src/SettingsView.tsx) combines core categories with available module contributions from the [frontend registry](../src/module-registry.tsx). The core covers AI connection/access, Agent, display, OVD-Bar appearance/behavior, Diagnostics, app Updates and module management. Mail and MCP contribute their own settings through their manifests and frontend adapters. Wide windows keep a scrollable category list beside the form. Narrow windows put a native category picker beside global search. Both use the same registry, including installed module categories, and preserve draft form values.
 
 Settings for an optional module's chat presentation belong in that module's contributed settings and use its own validated functions for UI and Assistant access. Keep their labels, defaults and persistence in the module rather than adding domain-specific controls to core settings. For example, a memory provider can read its own saved display preference and return the standard [memory presentation hint](module-memory.md#chat-presentation). Successful empty retrievals are silent by default; failure and truncation warnings remain visible. The host supplies the presentation contract, not a built-in memory preference.
 

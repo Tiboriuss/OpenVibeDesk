@@ -3,14 +3,14 @@ import type { UiLocale } from '../shared/locale';
 export const sessionText = {
   de: {
     search: 'Chats durchsuchen', clear: 'Suche löschen', create: 'Neuer Chat', title: 'Chat-Titel',
-    saving: 'Speichert …', save: 'Speichern', cancel: 'Abbrechen', active: 'Aktiv', emptyPreview: 'Noch keine Nachrichten',
+    saving: 'Speichert …', save: 'Speichern', cancel: 'Abbrechen', active: 'Aktiv', noChats: 'Noch keine Chats.',
     rename: 'Umbenennen', reference: 'Als Referenz verwenden', empty: 'Keine passenden Chats gefunden.', loading: 'Lädt …', more: 'Weitere Chats laden',
     openChat: (title: string) => `${title} öffnen`, renameChat: (title: string) => `${title} umbenennen`,
     referenceChat: (title: string) => `${title} als Referenz verwenden`
   },
   en: {
     search: 'Search chats', clear: 'Clear search', create: 'New chat', title: 'Chat title',
-    saving: 'Saving …', save: 'Save', cancel: 'Cancel', active: 'Active', emptyPreview: 'No messages yet',
+    saving: 'Saving …', save: 'Save', cancel: 'Cancel', active: 'Active', noChats: 'No chats yet.',
     rename: 'Rename', reference: 'Use as a reference', empty: 'No matching chats.', loading: 'Loading …', more: 'Load more chats',
     openChat: (title: string) => `Open ${title}`, renameChat: (title: string) => `Rename ${title}`,
     referenceChat: (title: string) => `Use ${title} as a reference`

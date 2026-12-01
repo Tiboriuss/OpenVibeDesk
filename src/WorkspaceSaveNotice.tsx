@@ -73,7 +73,7 @@ export function WorkspaceSaveNotice({ issue, pending, retry }: ReturnType<typeof
   const working = pending || issue.saving;
   const action = issue.checkingStatus ? copy.checkStatus : copy.retrySave;
   const progress = issue.checkingStatus ? copy.checking : copy.saving;
-  return <div className="workspace-save-notice" data-workspace-save-notice="">
+  return <div className="workspace-notice" data-workspace-save-notice="">
     <CircleAlert size={16} aria-hidden="true" />
     <span role="alert">{issue.message}</span>
     {issue.retryable && <button type="button" disabled={working} onClick={() => void retry()}>{working ? progress : action}</button>}

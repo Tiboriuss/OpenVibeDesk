@@ -19,6 +19,8 @@ interface Dependencies {
   reference(id: string, context: CapabilityContext): EmailReference;
   live(id: string): { accountId: string; folder: string; message: ImapMessage } | undefined;
   ensureMail?(id: string, context: CapabilityContext): Promise<unknown>;
+  ensureRecentSource(id: string, context: CapabilityContext): Promise<void>;
+  cursorScope(cursor: string, context: CapabilityContext): { accountId?: string; allAccounts?: boolean };
   activeView(): MailViewContext | null;
   saveStatus(id: string): DraftSaveState;
   existingSendResult(draft: Draft): MailSendResult | undefined;
@@ -99,13 +101,14 @@ export function createMailOperationAdapter(deps: Dependencies): ModuleOperationA
       if (action === 'mail.previews') {
         const ids = [...new Set((args.emailIds as string[]).map(id => deps.resolveMailId(id, context)))];
         args.emailIds = ids;
+        for (const id of ids) if (!deps.live(id)) await deps.ensureMail?.(id, context);
         const resources = ids.map(id => mailResource(id, context, true));
         return { args, effect, resource: { id: `mail-previews:${digest(resources.map(item => item.id))}`, version: digest(resources) } };
       }
       if (action === 'drafts.create') {
         const usesSource = !!args.sourceEmailId || !!args.recipientFromSource || args.mode === 'reply';
         const sourceId = usesSource ? deps.resolveMailId(typeof args.sourceEmailId === 'string' ? args.sourceEmailId : undefined, context) : undefined;
-        if (sourceId) args.sourceEmailId = sourceId;
+        if (sourceId) { args.sourceEmailId = sourceId; await deps.ensureRecentSource(sourceId, context); }
         const source = sourceId ? deps.reference(sourceId, context) : undefined;
         const accounts = deps.accounts();
         const accountId = typeof args.accountId === 'string' ? args.accountId : source?.accountId ?? deps.activeView()?.accountId ?? (accounts.length === 1 ? accounts[0].id : undefined);
@@ -117,11 +120,17 @@ export function createMailOperationAdapter(deps: Dependencies): ModuleOperationA
         const view = deps.activeView();
         return { args, effect, resource: { id: `mail-view:${digest(view ? [view.accountId, view.folder] : null)}`, version: digest(view ? accountVersion(deps.account(view.accountId)) : null) } };
       }
-      if (['mail.list_messages', 'mail.query', 'mail.count'].includes(action) && args.allAccounts !== true && typeof args.accountId !== 'string') {
+      const pageScope = (action === 'mail.search' || action === 'mail.query') && typeof args.cursor === 'string'
+        ? deps.cursorScope(args.cursor, context) : undefined;
+      if (pageScope && args.allAccounts !== true && typeof args.accountId !== 'string') {
+        if (pageScope.accountId) args.accountId = pageScope.accountId;
+        else if (action === 'mail.query') args.allAccounts = true;
+      } else if (!pageScope && ['mail.list_messages', 'mail.query', 'mail.count'].includes(action) && args.allAccounts !== true && typeof args.accountId !== 'string') {
         const chosen = deps.activeView()?.accountId ?? deps.accounts()[0]?.id;
         if (chosen) args.accountId = chosen;
+      } else if (!pageScope && action === 'mail.search' && typeof args.accountId !== 'string' && deps.activeView()?.accountId) {
+        args.accountId = deps.activeView()!.accountId;
       }
-      if (action === 'mail.search' && typeof args.accountId !== 'string' && deps.activeView()?.accountId) args.accountId = deps.activeView()!.accountId;
       const accounts = typeof args.accountId === 'string' ? [deps.account(args.accountId)] : deps.accounts();
       return { args, effect, resource: { id: `mail-scope:${digest(accounts.map(account => publicAccountIdentity(account)))}`, version: digest(accounts.map(account => accountVersion(account))) } };
     },

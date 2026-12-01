@@ -314,7 +314,7 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
     <div className="message-log-area">
       <div ref={list} className="modern-messages" role="log" aria-label={labels.history} aria-live="off" onScroll={event => { const element = event.currentTarget; const near = element.scrollHeight - element.scrollTop - element.clientHeight < 64; stick.current = near; setAwayFromBottom(!near); }}>
         <div ref={thread} className="message-thread">
-          {(state.presentation?.chatStart ?? 0) > (active?.historyStart ?? 0) && <button type="button" className="chat-load-earlier" aria-disabled={historyLoading} onClick={() => void loadEarlier()}>{historyLoading ? labels.loading : labels.loadEarlier}</button>}
+          {(state.presentation?.chatStart ?? 0) > (active?.historyStart ?? 0) && <button type="button" className="chat-history-page" aria-disabled={historyLoading} onClick={() => void loadEarlier()}>{historyLoading ? labels.loading : labels.loadEarlier}</button>}
           {historyError && <p className="chat-error" role="alert">{historyError}</p>}
           {messages.map((message, index) => <article key={message.id} className={`modern-message ${message.role}${index === messages.length - 1 ? ' is-latest' : ''}`} {...messagePresentation(locale, message)} aria-busy={message.status === 'streaming'}>
           {message.role === 'assistant' && <div className="message-avatar" aria-hidden="true"><Bot size={15}/></div>}

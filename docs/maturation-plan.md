@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [Architecture](architecture.md) · [Mail design](mail-design.md) · [Settings design](settings-design.md) · [Module contract](../CONTRIBUTING.md#building-modules)
 
-**Reviewed for the v0.1.14 alpha on 26 November 2026.** The original baseline is `e52f3a1`, 28 October 2026.
+**Reviewed on 1 December 2026 against v0.1.14 and the current development checkout.** The original baseline is `e52f3a1`, 28 October 2026.
 
 Make the existing workspace dependable for daily use: an action has the same meaning in the interface and Assistant, acknowledged data survives restart, large workloads remain bounded, and failures have a visible recovery path. Keep the required Assistant and the existing optional Mail, Files and MCP modules. This plan adds no new product modules.
 
@@ -10,7 +10,9 @@ Make the existing workspace dependable for daily use: an action has the same mea
 
 **v0.1.13.** R16 records the provider-stream recovery change. R06a covers embedded documents and access to AI connection settings. R07a adds MCP connection feedback and records the transport assessment. [Changelog](../CHANGELOG.md#v0113--26-november-2026)
 
-**v0.1.14.** R07b binds MCP tool approvals to reviewed definitions. R06b covers Mail image consent, external links, Chat dictation and additional host window boundaries. The Assistant pin and field-by-field Mail settings review are recorded under R16 and R18. The next daily workflow is reaching older messages in a large mailbox from Mail and Chat. [R13 online paging](#r13-mail-search-lists-and-conversations)
+**v0.1.14.** R07b binds MCP tool approvals to reviewed definitions. R06b covers Mail image consent, external links, Chat dictation and additional host window boundaries. The Assistant pin and field-by-field Mail settings review are recorded under R16 and R18.
+
+**Development checkout · 1 December 2026.** Mail and Chat can page through older online results and reopen the same message. The [R13 acceptance record](#r13-mail-search-lists-and-conversations) covers cursor validity, scroll position and keyboard focus. The desktop conventions now have one [host and module guide](desktop-interaction.md). The unreleased interaction changes and remaining keyboard and assistive-technology work are recorded under [R18](#r18-settings-and-accessibility-consistency).
 
 [Starting point](#verified-starting-point) · [Delivery order](#delivery-order) · [Work packages](#work-packages) · [Milestones](#milestones-and-release-gates) · [Validation](#practical-validation-and-measurements) · [Decisions](#architecture-decisions-to-make-before-larger-changes)
 
@@ -93,7 +95,7 @@ Sizes express relative scope, not dates: **S** is a contained change; **M** cros
 | R10 | Early P1 for reference parity, P1 for lifecycle | L | R05b for the composer, R01 for operation recovery | Generic reference selection, then versioned module and lifecycle contracts |
 | R11 | P1 | L | R01, R03, R05 | Everyday mail actions |
 | R12 | P1 | L | R04, R08, R09; R11 before queued mutations | Mail cache and synchronization |
-| R13 | Early P1 for online paging, P1/P2 for search and conversations | M | Existing server cursors for paging, R12 for offline search | Reach all online result pages, then improve search and conversations |
+| R13 | Online paging implemented, P1/P2 for remaining search and conversations | M | R12 for offline search | Finish filter coverage, then offline search and conversations |
 | R14 | P1/P2 | L | R03, R05; R08/R09 for managed files | Composition and attachment recovery |
 | R15 | P1 | M | R06; provider registration | Mail account authentication |
 | R16 | P1 | M | R01, R02, R05 | Chat, references and desktop interaction |
@@ -105,7 +107,9 @@ Sizes express relative scope, not dates: **S** is a contained change; **M** cros
 
 **Priority review, 26 November 2026.** R06a and the R07a transport assessment shipped in v0.1.13. R07b is implemented on the existing client. R06b now covers direct host and agent settings calls, title-bar controls, an Apple Silicon upgrade check, Mail reader images and links, and microphone access during Chat dictation. The remaining IPC families and packaged Electron fuse checks still gate M1. R07c remains the next MCP package.
 
-R13 can ship ahead of the offline Mail cache because the server already returns a continuation cursor. The next module-author improvement, R10, gives company modules the same reference selection through Chat that their own windows already offer. [Mail paging](#r13-mail-search-lists-and-conversations) · [Reference preparation](#r10-complete-the-existing-module-contract)
+R13 online paging uses the server and is independent of the offline Mail cache. The next module-author improvement, R10, gives company modules the same reference selection through Chat that their own windows already offer. [Mail paging](#r13-mail-search-lists-and-conversations) · [Reference preparation](#r10-complete-the-existing-module-contract)
+
+**Priority decision, 1 December 2026.** R13 online paging is implemented in the development checkout. R10 reference selection is the next module-author workflow. Apply the R18 interaction rules to each affected view. The next accessibility check spans one real task in VoiceOver on macOS and Narrator on Windows, from finding a resource to referencing it in Chat and returning to the list. Record the platform and actual result separately. The remaining M1 host-boundary work retains its existing priority.
 
 ## Work packages
 
@@ -322,9 +326,11 @@ Invalidate the affected folder mapping on UIDVALIDITY change. Distinguish local 
 
 **Outcome:** the same question has the same scope and completeness in Mail and Chat.
 
-**Next implementation · Online paging.** The Mail window retains up to 500 rows. Refreshing a folder keeps the newest rows, loading older pages keeps the oldest rows, and the filtered query view hides its load-more control at 500 even when the server returns a continuation cursor. Use that cursor to page past the visible window. Keep the number of rows in memory bounded and preserve the selected message when navigating or refreshing. A practical acceptance check is to find the same supplier message beyond the first 500 matches in Mail and through Chat, then return to the original reading position. Both routes should agree on the message ID, query scope and reported total. [Mail window](../modules/ovd-mail/frontend/MailWorkspace.tsx) · [Query service](../modules/ovd-mail/backend/mail-query-host.ts)
+**Online paging · implemented in the development checkout.** Folder lists, toolbar searches and advanced queries show a single page at a time. Mail and Chat use the same search service. It returns an explicit scope, count accuracy and continuation. Chat can request the oldest results first. The Mail window retains its selected reader and recent list positions while paging. An invalid continuation leaves the visible rows readable and offers a fresh start. [Mail window](../modules/ovd-mail/frontend/MailWorkspace.tsx) · [Query service](../modules/ovd-mail/backend/mail-query-host.ts)
 
-Converge the overlapping legacy search and query paths onto shared filters and cursor semantics while preserving old callers. Expose account/folder/date/read/attachment scope consistently, with selected filter chips and visible result provenance. Add unified Inbox only after per-account identity and merged ordering are reliable. Distinguish folder entries from logical messages; do not silently deduplicate counts.
+**Practical check, 1 December 2026.** In an isolated macOS Electron profile with two synthetic IMAP folders, Mail reached result 632 of 640 on text-search page 13. A scripted Assistant used normal tool discovery, requested the oldest matches, followed the cursor and opened the same message ID. Both reported 640 hits across two folders. The same Chat flow also opened the right result from a closed Mail window, including when the folder list arrived after the reader opened. Back from the reader restored the selected row, offset and keyboard focus. Back from search restored the original folder page beyond row 500. Refreshing a deep page after a matching message disappeared kept the current page visible until **First page** loaded the new total of 639. A separate service run traversed 1,219 distinct hits across 61 pages, including tied dates and UIDs in different folders.
+
+**Remaining search work.** Expose account, folder, date, read and attachment scope consistently, with selected filter chips and visible result provenance. Server date ordering or a precise time range can inspect at most 10,000 candidates per folder. Incomplete searches identify their coverage. A single folder in UID order can page past that scan budget when no date range is applied. Add a unified Inbox after validating its per-account identity and ordering. Count copies in separate folders separately.
 
 After R12, add a local full-text index over cached content. Evaluate [SQLite FTS5](https://www.sqlite.org/fts5.html) for lexical search, snippets and ranking; index coverage is not the entire server mailbox. Use server search for uncached scope and label incomplete results. A vector database is not required for this baseline. Add optional conversations using Message-ID/reply relationships, with access to each individual message; subject-only grouping is insufficient.
 
@@ -383,6 +389,18 @@ Add back/forward navigation, useful path completion, hidden-file control, keyboa
 **Implementation seam:** [Files service](../modules/ovd-files/backend/file-service.ts), [Files frontend](../modules/ovd-files/frontend/), [file contracts](../shared/files.ts).
 
 ### R18 Settings and accessibility consistency
+
+**Desktop interaction review, 1 December 2026 · development checkout.** Follow the [shared interaction rules](desktop-interaction.md) when changing a built-in or repository module. The review found the following differences in the daily workflows.
+
+| Surface | User-visible change and practical check |
+| --- | --- |
+| Mail | The two permanent command rows took 84 px. Compose, search and actions now share one 44 px row. Details now sits beside the subject, reclaiming another 39 px in the reading pane. English and German checks covered narrow reading, returning to the list, searching, reopening account settings and starting a draft. |
+| Settings | At 450 × 360 the previous two-row header required sideways scrolling to reach categories. The search field and native category picker now occupy one 52 px row. English and German checks covered search, clearing, all nine bundled/core categories, a retained unsaved endpoint, and the Assistant opening a specific setting. |
+| Chats | Paging used to inherit the icon-only width of **New chat**. The secondary paging button retains its label in English and German with large text. A 56-chat fixture exercised paging into the next results, renaming and returning to search. |
+| Files | In a directory page of 100 rows, keyboard activation led directly to the preview and its **Reference in chat** action. The fictional file appeared in the Chat composer. Closing the preview returned focus to its row. |
+| Host windows | A window action failure appears below the title bar. At 450 × 360 a long error left the Chat composer reachable, including with larger German text. Keyboard dismissal restored focus. |
+
+These checks cover the macOS Electron app with fictional data. Keep native screen-reader coverage open under R18 and the cross-window reference workflow under R10/R16.
 
 **Mail account review, 26 November 2026.** Existing and new accounts now show field-by-field suggestions in the relevant section. Two fictional accounts were used to exercise a manual sender edit, selective application of a signature and polling interval, an unrelated unsaved IMAP password, multiple pending offers and an SMTP proposal. Only the explicit group save changed stored preferences. The review was exercised in English and German, including a 470-pixel window and a cold start of Settings. [Mail account workflow](getting-started.md#add-a-mail-account)
 

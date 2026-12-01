@@ -270,8 +270,8 @@ export async function mapImapMetadata(rows: readonly FetchMessageObject[], uidVa
 }
 
 
-/** Read message envelopes and MIME structures independently of attachment bytes. */
-async function fetchImapPage(config: MailAccountConfig, rawPath: string, rawCursor?: unknown, rawLimit = MESSAGE_LIMIT, search?: { query: string }): Promise<{ messages: ImapMessage[]; uidValidity: string; nextCursor?: ImapPageCursor; total: number }> {
+/** Folder pages contain metadata in descending UID order. Total is the count before the cursor. */
+export async function fetchImapMessages(config: MailAccountConfig, rawPath: string, rawCursor?: unknown, rawLimit = MESSAGE_LIMIT): Promise<{ messages: ImapMessage[]; uidValidity: string; nextCursor?: ImapPageCursor; total: number; hasMore: boolean }> {
   const path = pathSchema.safeParse(rawPath);
   if (!path.success) throw new Error('Ungültiger Mail-Ordner.');
   if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 50) throw new Error('Bitte zwischen 1 und 50 Nachrichten pro Seite anfordern.');
@@ -283,33 +283,27 @@ async function fetchImapPage(config: MailAccountConfig, rawPath: string, rawCurs
     const mailbox = await client.mailboxOpen(path.data, { readOnly: true });
     const uidValidity = mailbox.uidValidity.toString();
     if (page && page.uidValidity !== uidValidity) throw new MailOperationError('Der Mailordner wurde geändert. Bitte aktualisieren.');
-    if (!mailbox.exists || page?.beforeUid === 1) return { messages: [], uidValidity, total: 0 };
-    const criteria = search ? { text: search.query, ...(page ? { uid: `1:${page.beforeUid - 1}` } : {}) } : page ? { uid: `1:${page.beforeUid - 1}` } : { all: true };
+    if (!mailbox.exists || page?.beforeUid === 1) return { messages: [], uidValidity, total: 0, hasMore: false };
+    const criteria = page ? { uid: `1:${page.beforeUid - 1}` } : { all: true };
     const matches = await client.search(criteria, { uid: true });
-    const uids = Array.isArray(matches) ? matches.filter(uid => uidSchema.safeParse(uid).success && (!page || uid < page.beforeUid)).sort((a, b) => b - a) : [];
-    const pageLimit = rawLimit;
-    const selected = uids.slice(0, pageLimit);
-    if (!selected.length) return { messages: [], uidValidity, total: 0 };
+    if (!Array.isArray(matches)) throw new MailOperationError('Die Nachrichtenliste konnte nicht vollständig abgerufen werden.');
+    const uids = matches.sort((a, b) => b - a);
+    if (uids.some((uid, index) => !uidSchema.safeParse(uid).success || uid === uids[index - 1] || (page && uid >= page.beforeUid))) {
+      throw new MailOperationError('Der IMAP-Server hat ungültige Nachrichtenkennungen geliefert.');
+    }
+    const selected = uids.slice(0, rawLimit);
+    if (!selected.length) return { messages: [], uidValidity, total: 0, hasMore: false };
     const rows = await client.fetchAll(selected, {
       uid: true, flags: true, internalDate: true, envelope: true, bodyStructure: true, headers: ['references']
     }, { uid: true });
-    const result = await mapImapMetadata(rows.sort((a, b) => b.uid - a.uid), uidValidity);
-    const nextCursor = uids.length > pageLimit ? { beforeUid: selected[selected.length - 1], uidValidity } : undefined;
-    return { messages: result, uidValidity, total: uids.length, ...(nextCursor ? { nextCursor } : {}) };
+    rows.sort((a, b) => b.uid - a.uid);
+    if (rows.length !== selected.length || rows.some((row, index) => row.uid !== selected[index])) {
+      throw new MailOperationError('Die Nachrichtenliste hat sich geändert. Bitte aktualisieren.');
+    }
+    const result = await mapImapMetadata(rows, uidValidity);
+    const nextCursor = uids.length > rawLimit ? { beforeUid: selected[selected.length - 1], uidValidity } : undefined;
+    return { messages: result, uidValidity, total: uids.length, hasMore: !!nextCursor, ...(nextCursor ? { nextCursor } : {}) };
   });
-}
-
-/** Newest server UIDs first; total counts matches remaining before the optional cursor. */
-export async function fetchImapMessages(config: MailAccountConfig, rawPath: string, rawCursor?: unknown, rawLimit = MESSAGE_LIMIT): Promise<{ messages: ImapMessage[]; uidValidity: string; nextCursor?: ImapPageCursor; total: number; hasMore: boolean }> {
-  const page = await fetchImapPage(config, rawPath, rawCursor, rawLimit);
-  return { ...page, hasMore: !!page.nextCursor };
-}
-/** Search the server's full message text without downloading unrelated message bodies. */
-export async function searchImapMessages(config: MailAccountConfig, rawPath: string, rawQuery: unknown, rawLimit = 50): Promise<{ messages: ImapMessage[]; uidValidity: string; total: number; hasMore: boolean }> {
-  const query = textField(200).safeParse(rawQuery);
-  if (!query.success || !Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 50) throw new Error('Bitte einen Suchbegriff mit höchstens 200 Zeichen eingeben.');
-  const page = await fetchImapPage(config, rawPath, undefined, rawLimit, { query: query.data });
-  return { messages: page.messages, uidValidity: page.uidValidity, total: page.total, hasMore: !!page.nextCursor };
 }
 
 function validateMessageIdentity(rawPath: string, rawValidity: string, rawUid: number): { path: string; validity: string; uid: number } {

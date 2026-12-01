@@ -83,7 +83,7 @@ The Assistant can make the same changes, for example “Make the OVD-Bar horizon
 
 To keep Chat visible while working in another window, click the pin in the Assistant title bar. Click it again to unpin. **Settings → Appearance → Keep Assistant on top** and a request such as “Keep the Assistant on top” control the same preference. The choice survives restart. Changing it while Chat is closed or minimized takes effect the next time you show Chat. Native Wayland sessions do not support this window setting.
 
-Chat initially displays the latest 100 messages; **Load earlier messages** reveals earlier messages without deleting or truncating saved history. The Chats manager searches the full saved conversation text and pages its results. Files also offers previous/next directory pages while retaining the selected preview.
+Chat initially displays the latest 100 messages; **Load earlier messages** reveals earlier messages without deleting or truncating saved history. In the Chats manager, **Cmd+F** or **Ctrl+F** focuses the search across saved conversations. **Load more chats** continues the result list. In Files, press **Enter** on a file to reach its preview actions and **Esc** in the preview to return to the list. The previous and next page buttons browse the directory while retaining the selected preview.
 
 ### Connect an AI provider
 
@@ -139,6 +139,14 @@ Under **Sender, signature & mail checks**, set the outgoing sender name, plain-t
 You can also ask in Chat, for example “For the Workshop account, suggest the sender name Workshop Service and check for mail every 15 minutes.” Settings opens the matching account section and shows the form value and the suggestion for each change. Fields you have already edited start unchecked. Select the changes you want, choose **Apply to form**, then use **Save settings** when ready. Incoming and outgoing server suggestions follow the same review flow, with their own save buttons. Enter any required password directly in the form.
 
 Use the Mail window to browse folders and messages. Drag a message into chat to reference it. The [mail design guide](mail-design.md) describes the intended workflow and identifies work that remains beyond the current implementation.
+
+### Find older mail
+
+Use the search box in Mail to search the selected account's folders. For a particular folder, sender or date range, open **Filters & count**. Choose **Oldest received first** to start at the other end of the mailbox. The arrows below the list move between pages, and the range tells you where you are in the results. Searching and paging leave unread flags untouched.
+
+In a narrow window, use the back arrow labelled **Messages** to return to the row you opened. **Back to folder** leaves the search and restores the folder page, selection and scroll position you had before searching. These positions are kept in the open Mail window. If the results change on the server or a page expires, use **First page** to restart from an older page, or **Refresh** if you are already on the first page.
+
+In Chat, try “Find the oldest supplier invoices across all folders of my Workshop account and open the one from Keller.” The Assistant can set the order, request further pages and open a match in Mail. If only part of the mailbox could be searched, narrow the folder or date range to check that part.
 
 ### Read HTML mail
 

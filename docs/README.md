@@ -39,6 +39,7 @@ OpenVibeDesk's documentation is maintained in English. The host interface is ava
 
 | Guide | What it covers |
 | --- | --- |
+| [Desktop interaction rules](desktop-interaction.md) | Toolbars, useful copy, compact controls, keyboard focus, responsive windows and feedback in host and module views. |
 | [Mail design](mail-design.md) | Mail interaction requirements, assistant integration, and staged development goals. |
 | [Settings design](settings-design.md) | Categories, search, progressive disclosure, persistence, and accessibility. |
 | [Brand guide](brand.md) | Canonical logos, colors, typography, spacing, and asset reproduction. |

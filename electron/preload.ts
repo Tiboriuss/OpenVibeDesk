@@ -49,7 +49,12 @@ ipcRenderer.on('mail:search-results', (_event, results: import('../shared/mail')
 
 let showMailQuery: ((event: { result: import('../shared/mail-query').MailQueryResult; request: import('../shared/mail-query').MailQueryRequest }) => void) | undefined;
 let pendingMailQuery: { result: import('../shared/mail-query').MailQueryResult; request: import('../shared/mail-query').MailQueryRequest } | undefined;
-ipcRenderer.on('mail:query-results', (_event, payload) => { if (showMailQuery) showMailQuery(payload); else pendingMailQuery = payload; });
+ipcRenderer.on('mail:query-results', (_event, payload) => {
+  // A newer results page supersedes an earlier buffered navigation. An open
+  // received after this page is replayed by the Mail view after the query.
+  pendingRealMail = undefined;
+  if (showMailQuery) showMailQuery(payload); else pendingMailQuery = payload;
+});
 
 const api: WorkspaceApi = {
   getAppUpdateStatus: () => ipcRenderer.invoke('updates:status'),

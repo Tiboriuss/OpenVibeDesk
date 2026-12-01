@@ -12,7 +12,7 @@ const folderSchema = z.string().min(1).max(1024).refine(value => !/[\u0000-\u001
 const uidSchema = z.number().int().positive().max(0xffffffff);
 const resolvedRangeSchema = z.object({ start: z.iso.datetime({ offset: true }), end: z.iso.datetime({ offset: true }) }).passthrough().refine(value => Date.parse(value.end) > Date.parse(value.start), 'Das Zeitraumende muss nach dem Anfang liegen.');
 const cursorSchema = z.object({ offset: z.number().int().min(0).max(100_000_000), uidValidity: z.string().regex(/^\d{1,20}$/), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
-const optionsSchema = z.object({ filter: mailFilterSchema.optional(), resolvedRange: resolvedRangeSchema.optional(), sort: mailQuerySortSchema.optional(), limit: z.number().int().min(1).max(20).optional(), cursor: cursorSchema.optional() }).strict();
+const optionsSchema = z.object({ filter: mailFilterSchema.optional(), resolvedRange: resolvedRangeSchema.optional(), sort: mailQuerySortSchema.optional(), limit: z.number().int().min(1).max(50).optional(), cursor: cursorSchema.optional() }).strict();
 
 export type ImapQueryCursor = z.infer<typeof cursorSchema>;
 export type ImapQueryOptions = z.infer<typeof optionsSchema>;
@@ -57,6 +57,30 @@ function milliseconds(value: unknown): number | undefined {
 }
 
 type Candidate = { uid: number; receivedAt?: number; sentAt?: number };
+// A page revalidates the full matching UID set with SEARCH. Dates of existing
+// IMAP messages are immutable within the same UIDVALIDITY. Retain only their
+// sorted UIDs, so continuing does not refetch thousands of dates every time.
+const sortedPages = new Map<string, { uids: Uint32Array; expires: number }>();
+const ORDER_CACHE_LIFETIME = 10 * 60 * 1000;
+const MAX_CACHED_ORDERS = 64;
+export function clearMailQueryOrders(): void { sortedPages.clear(); }
+
+function cachedOrder(fingerprint: string): Uint32Array | undefined {
+  const entry = sortedPages.get(fingerprint);
+  if (!entry) return;
+  sortedPages.delete(fingerprint);
+  if (entry.expires <= Date.now()) return;
+  entry.expires = Date.now() + ORDER_CACHE_LIFETIME;
+  sortedPages.set(fingerprint, entry);
+  return entry.uids;
+}
+
+function rememberOrder(fingerprint: string, candidates: Candidate[]) {
+  sortedPages.delete(fingerprint);
+  sortedPages.set(fingerprint, { uids: Uint32Array.from(candidates, row => row.uid), expires: Date.now() + ORDER_CACHE_LIFETIME });
+  if (sortedPages.size > MAX_CACHED_ORDERS) sortedPages.delete(sortedPages.keys().next().value!);
+}
+
 function compareCandidates(sort: MailQuerySort) {
   if (sort === 'uid_desc') return (a: Candidate, b: Candidate) => b.uid - a.uid;
   const key = sort.startsWith('sent_') ? 'sentAt' : 'receivedAt', ascending = sort.endsWith('_asc');
@@ -99,15 +123,16 @@ async function executeQuery(config: MailAccountConfig, rawFolder: string, rawOpt
     const uids = [...new Set(found.filter(uid => uidSchema.safeParse(uid).success))].sort((a, b) => b - a);
     if (uids.length !== found.length) throw new MailOperationError('Der IMAP-Server hat ungültige oder doppelte Nachrichtenkennungen geliefert.');
     const observedAt = new Date().toISOString();
-    const fingerprint = createHash('sha256').update(JSON.stringify({ account: imapConnectionIdentity(config), folder, uidValidity, filter, range: range ? { start: range.start, end: range.end } : undefined, sort, uids })).digest('hex');
+    const fingerprint = createHash('sha256').update(JSON.stringify({ accountId: config.id, account: imapConnectionIdentity(config), folder, uidValidity, filter, range: range ? { start: range.start, end: range.end } : undefined, sort, uids })).digest('hex');
     if (options.cursor && (options.cursor.uidValidity !== uidValidity || options.cursor.fingerprint !== fingerprint)) throw new MailOperationError('Die Nachrichtenliste oder ihre Filter wurden geändert. Bitte die erste Seite erneut abrufen.');
     signal?.throwIfAborted();
 
     const warnings: string[] = [];
     let complete = true, countExact = true, scannedCount = 0, rangeMatchCount = 0;
     const requiresMetadata = !!range || !countOnly && sort !== 'uid_desc';
-    let candidates: Candidate[] = uids.map(uid => ({ uid }));
-    if (requiresMetadata) {
+    const order = requiresMetadata && !countOnly && options.cursor ? cachedOrder(fingerprint) : undefined;
+    let candidates: Candidate[] = [];
+    if (requiresMetadata && !order) {
       const selectedUids = uids.slice(0, MAIL_QUERY_SCAN_LIMIT), rows = new Map<number, Candidate>();
       if (selectedUids.length < uids.length) {
         complete = false;
@@ -142,14 +167,22 @@ async function executeQuery(config: MailAccountConfig, rawFolder: string, rawOpt
         candidates = candidates.filter(row => row[key] !== undefined);
       }
     }
-    const count = range ? rangeMatchCount : uids.length;
+    const count = range ? order?.length ?? rangeMatchCount : uids.length;
     const base = { uidValidity, count, countExact, complete, scannedCount, candidateCount: uids.length, scanLimit: MAIL_QUERY_SCAN_LIMIT, observedAt, completedAt: new Date().toISOString() };
     if (countOnly) return { ...base, ...(warnings.length ? { warnings } : {}) };
 
-    candidates.sort(compareCandidates(sort));
+    if (requiresMetadata && !order) {
+      candidates.sort(compareCandidates(sort));
+      if (complete && candidates.length > limit) rememberOrder(fingerprint, candidates);
+    }
+    const length = order?.length ?? (requiresMetadata ? candidates.length : uids.length);
     const offset = options.cursor?.offset ?? 0;
-    if (offset > candidates.length) throw new MailOperationError('Die Seitenposition liegt außerhalb der aktuellen Nachrichtenliste. Bitte erneut beginnen.');
-    const page = candidates.slice(offset, offset + limit), selected = page.map(item => item.uid), byUid = new Map<number, FetchMessageObject>();
+    if (offset > length) throw new MailOperationError('Die Seitenposition liegt außerhalb der aktuellen Nachrichtenliste. Bitte erneut beginnen.');
+    let selected: number[];
+    if (order) selected = Array.from(order.subarray(offset, offset + limit));
+    else if (requiresMetadata) selected = candidates.slice(offset, offset + limit).map(entry => entry.uid);
+    else selected = uids.slice(offset, offset + limit);
+    const byUid = new Map<number, FetchMessageObject>();
     if (selected.length) {
       signal?.throwIfAborted();
       const rows = await client.fetchAll(selected, { uid: true, flags: true, internalDate: true, envelope: true, bodyStructure: true, headers: ['references'] }, { uid: true });
@@ -160,7 +193,7 @@ async function executeQuery(config: MailAccountConfig, rawFolder: string, rawOpt
     }
     const messages = await mapImapMetadata(selected.flatMap(uid => byUid.has(uid) ? [byUid.get(uid)!] : []), uidValidity);
     signal?.throwIfAborted();
-    const nextOffset = offset + page.length, hasMore = nextOffset < candidates.length;
-    return { ...base, complete, messages, fingerprint, hasMore, ...(hasMore ? { nextCursor: { offset: nextOffset, uidValidity, fingerprint } } : {}), ...(warnings.length ? { warnings } : {}), scannedCount: requiresMetadata ? scannedCount : selected.length, completedAt: new Date().toISOString() };
+    const nextOffset = offset + selected.length, hasMore = nextOffset < length;
+    return { ...base, complete, messages, fingerprint, hasMore, ...(hasMore ? { nextCursor: { offset: nextOffset, uidValidity, fingerprint } } : {}), ...(warnings.length ? { warnings } : {}), scannedCount: requiresMetadata && !order ? scannedCount : selected.length, completedAt: new Date().toISOString() };
   }, signal);
 }

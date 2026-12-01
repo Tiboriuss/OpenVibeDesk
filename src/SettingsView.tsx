@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Bot, ChevronDown, Monitor, Package, PanelsTopLeft, RotateCcw, Search, Settings, Workflow, X, Download } from 'lucide-react';
+import { Activity, Bot, ChevronDown, Monitor, Package, PanelsTopLeft, RotateCcw, Search, Workflow, X, Download } from 'lucide-react';
 import { UpdateSettings } from './UpdateSettings';
 import type { AppUpdateStatus } from '../shared/app-updates';
 import { appUpdateText } from '../shared/app-update-copy';
@@ -61,6 +61,7 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
   const preparationToken = useRef(0);
   const dismissModuleSuggestion = (token: number) => setModuleSuggestions(items => items.filter(item => item.token !== token));
   const [search, setSearch] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState<SettingsCategoryId>('ai');
   const [installedOpen, setInstalledOpen] = useState(initialInstalledOpen);
   const [searchInstalledOpen, setSearchInstalledOpen] = useState(true);
@@ -111,8 +112,11 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
   }
   const searching = search.trim().length > 0;
   useEffect(() => { content.current?.scrollTo({ top: 0 }); }, [active, searching]);
+  const matchingCategories = new Set(searching
+    ? entries.filter(entry => matchesSettingsEntry(entry, search, categories)).map(entry => entry.category)
+    : []);
   const visible = (id: SettingsCategoryId) => searching
-    ? entries.some(entry => entry.category === id && matchesSettingsEntry(entry, search, categories))
+    ? matchingCategories.has(id)
     : active === id;
   const moduleSettingsVisible = visible('modules');
   async function refreshEventStatus() {
@@ -135,7 +139,6 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
     catch (reason) { setModuleError((copy, locale) => formDetail(reason, locale) || copy.subscriptionsFailed); }
     finally { setModuleBusy(undefined); }
   }
-  const anyResults = entries.some(entry => matchesSettingsEntry(entry, search, categories));
   const category = categories.find(item => item.id === active) ?? categories[0];
   const availableModuleSettings = contributedSettings.map(item => item.categoryId).join('|');
   const visibleModuleSettings = contributedSettings.filter(item => visible(item.categoryId)).map(item => item.categoryId).join('|');
@@ -152,6 +155,11 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
   function updateSearch(value: string) {
     if (value.trim()) setSearchInstalledOpen(true);
     setSearch(value);
+  }
+
+  function clearSearch() {
+    updateSearch('');
+    searchInput.current?.focus();
   }
 
   function chooseCategory(id: SettingsCategoryId) {
@@ -171,33 +179,61 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
 
   const preparedFor = (category: string, kind: string) => preparation?.category === category && preparation.kind === kind ? preparation : undefined;
   const matches = (id: string) => !searching || matchesSettingsEntry(settingsEntries.find(item => item.id === id)!, search, categories);
+  const navigation = categories.map(item => {
+    const owner = contributedSettings.find(category => category.categoryId === item.id)?.moduleId;
+    const notices = owner ? moduleAttention.filter(notice => notice.moduleId === owner) : [];
+    const updateNotice = item.id === 'updates' && !!updateStatus?.update && !updateStatus.ignored;
+    const noticeLabel = updateNotice ? appUpdateText[locale].available : notices.length ? hostText.notices(notices.length) : '';
+    return {
+      ...item,
+      Icon: icons[item.id as keyof typeof icons] ?? moduleIcon(item.icon),
+      label: noticeLabel ? `${item.title} · ${noticeLabel}` : item.title,
+      noticeDetail: notices.map(notice => notice.message).join(' · ') || noticeLabel,
+      pulseUntil: notices.length ? Math.max(...notices.map(notice => notice.pulseUntil)) : updateNotice ? 0 : undefined
+    };
+  });
+  const markedCategories = navigation.filter(item => item.pulseUntil !== undefined);
+  const moduleDescription = contributedSettings.find(item => item.categoryId === category.id)?.description;
   return <div className="settings-view">
     <aside className="settings-sidebar">
-      <div className="settings-sidebar-title"><span className="settings-view-icon"><Settings size={18} /></span><h1>{hostText.settings}</h1></div>
-      <div className="settings-search"><Search size={16} aria-hidden="true" /><input type="search" aria-label={copy.search} placeholder={copy.searchPlaceholder} value={search} onChange={event => updateSearch(event.target.value)} />{search && <button type="button" aria-label={copy.clearSearch} title={copy.clearSearch} onClick={() => updateSearch('')}><X size={15} /></button>}</div>
-      <nav className="settings-category-nav" aria-label={copy.categories}>{categories.map(item => {
-        const Icon = icons[item.id as keyof typeof icons] ?? moduleIcon(item.icon);
-        const owner = contributedSettings.find(category => category.categoryId === item.id)?.moduleId;
-        const notices = owner ? moduleAttention.filter(notice => notice.moduleId === owner) : [];
-        const updateNotice = item.id === 'updates' && !!updateStatus?.update && !updateStatus.ignored;
-        const label = updateNotice ? `${item.title} · ${appUpdateText[locale].available}` : notices.length ? `${item.title} · ${hostText.notices(notices.length)}` : item.title;
-        return <button type="button" key={item.id} className={!searching && active === item.id ? 'active' : ''} aria-label={label} title={notices.length ? notices.map(notice => notice.message).join(' · ') : undefined} aria-current={!searching && active === item.id ? 'page' : undefined} onClick={() => chooseCategory(item.id)}><span className="module-attention-icon"><Icon size={16} aria-hidden="true" />{updateNotice && <ModuleAttentionDot pulseUntil={0} />}{notices.length > 0 && <ModuleAttentionDot pulseUntil={Math.max(...notices.map(notice => notice.pulseUntil))} />}</span><span>{item.title}</span></button>;
-      })}</nav>
+      <div className="settings-search">
+        <Search size={16} aria-hidden="true" />
+        <input ref={searchInput} type="search" aria-label={copy.search} placeholder={copy.searchPlaceholder} value={search}
+          onChange={event => updateSearch(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Escape' && search) { event.preventDefault(); clearSearch(); } }} />
+        {search && <button type="button" aria-label={copy.clearSearch} title={copy.clearSearch} onClick={clearSearch}><X size={15} /></button>}
+      </div>
+      <div className="settings-category-picker">
+        <select aria-label={copy.categories} value={searching ? '' : category.id} onChange={event => chooseCategory(event.target.value)}>
+          {searching && <option value="" disabled>{copy.results}</option>}
+          {navigation.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+        {markedCategories.length > 0 && <ModuleAttentionDot pulseUntil={Math.max(...markedCategories.map(item => item.pulseUntil ?? 0))} />}
+      </div>
+      <nav className="settings-category-nav" aria-label={copy.categories}>{navigation.map(({ id, Icon, title, label, noticeDetail, pulseUntil }) => (
+        <button type="button" key={id} className={!searching && active === id ? 'active' : ''} aria-label={label} title={noticeDetail || undefined}
+          aria-current={!searching && active === id ? 'page' : undefined} onClick={() => chooseCategory(id)}>
+          <span className="module-attention-icon"><Icon size={16} aria-hidden="true" />{pulseUntil !== undefined && <ModuleAttentionDot pulseUntil={pulseUntil} />}</span>
+          <span>{title}</span>
+        </button>
+      ))}</nav>
     </aside>
     <main className="settings-view-content" ref={content}>
-      <header className="settings-content-heading"><h2>{searching ? copy.results : category.title}</h2>{(searching || category.description) && <p>{searching ? copy.searchFor(search.trim()) : category.description}</p>}</header>
-      {searching && !anyResults && <div className="settings-empty" role="status"><Search size={20} /><strong>{copy.noResults}</strong><span>{copy.searchAgain}</span></div>}
+      <header className="settings-content-heading"><h1>{searching ? copy.results : category.title}</h1>{!searching && moduleDescription && <p>{moduleDescription}</p>}</header>
+      <div role="status" className={searching && !matchingCategories.size ? 'settings-empty' : 'sr-only'}>
+        {searching && (matchingCategories.size ? copy.matchingCategories(matchingCategories.size) : copy.noResults)}
+      </div>
       <section hidden={!visible('ai')} aria-label={categoryTitle('ai')}>
-        {searching && <h3 className="settings-result-category">{categoryTitle('ai')}</h3>}
+        {searching && <h2 className="settings-result-category">{categoryTitle('ai')}</h2>}
         <div hidden={searching && !settingsEntries.some(entry => entry.category === 'ai' && entry.id !== 'ai.speech' && matchesSettingsEntry(entry, search))}><AiSettings preparation={preparedFor('ai', 'ai')} searchQuery={search} onClearSearch={() => { setActive('ai'); setSearch(''); }} /></div>
         <SpeechSettings navigationRequest={speechNavigation} preparation={preparedFor('ai', 'speech')} searchQuery={search} />
       </section>
       <section hidden={!visible('agent')} aria-label={categoryTitle('agent')}>
-        {searching && <h3 className="settings-result-category">{categoryTitle('agent')}</h3>}
+        {searching && <h2 className="settings-result-category">{categoryTitle('agent')}</h2>}
         <AgentSettings preparation={preparedFor('agent', 'agent')} searchQuery={search} onClearSearch={() => { setActive('agent'); setSearch(''); }} />
       </section>
       <section hidden={!visible('display')} aria-label={categoryTitle('display')}>
-        {searching && <h3 className="settings-result-category">{categoryTitle('display')}</h3>}
+        {searching && <h2 className="settings-result-category">{categoryTitle('display')}</h2>}
         <div className="workspace-settings-group settings-choices">
           <SettingsChoiceRow id="interface-language" ref={languageSelect} label={copy.language} hidden={!matches('display.language')}
             value={settings.language ?? defaultSettings.language} error={appearanceError === 'language' ? copy.languageSaveFailed : undefined}
@@ -223,20 +259,20 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
         </div>
       </section>
       <section hidden={!visible('dock')} aria-label={categoryTitle('dock')}>
-        {searching && <h3 className="settings-result-category">{categoryTitle('dock')}</h3>}
+        {searching && <h2 className="settings-result-category">{categoryTitle('dock')}</h2>}
         <OvdBarSettings settings={settings} searchQuery={search}/>
         <NavigationOrderSettings settings={settings} modules={moduleState.modules} loading={moduleState.loading} searchQuery={search}/>
       </section>
       <section hidden={!visible('diagnostics')} aria-label={categoryTitle('diagnostics')}>
-        {searching && <h3 className="settings-result-category">{categoryTitle('diagnostics')}</h3>}
+        {searching && <h2 className="settings-result-category">{categoryTitle('diagnostics')}</h2>}
         <DiagnosticsSettings active={visible('diagnostics')} enabled={settings.diagnosticsEnabled ?? false} searchQuery={search} />
       </section>
       <section hidden={!visible('updates')} aria-label={categoryTitle('updates')}>
-        {searching && <h3 className="settings-result-category">{categoryTitle('updates')}</h3>}
+        {searching && <h2 className="settings-result-category">{categoryTitle('updates')}</h2>}
         <UpdateSettings status={updateStatus} settings={settings} onUpdate={onUpdate} />
       </section>
       <section hidden={!visible('modules')} aria-label={categoryTitle('modules')} className="module-management">
-        {searching && <h3 className="settings-result-category">{categoryTitle('modules')}</h3>}
+        {searching && <h2 className="settings-result-category">{categoryTitle('modules')}</h2>}
         {(moduleError || moduleState.error) && <p className="settings-feedback error" role="alert">{moduleError || moduleState.error}</p>}
         <details className="workspace-settings-group installed-module-settings" open={searching ? searchInstalledOpen : installedOpen} hidden={searching && !matchesSettingsEntry(settingsEntries.find(entry => entry.id === 'modules.installed')!, search, categories)}>
         <summary onClick={event => { event.preventDefault(); toggleInstalled(); }}><span><strong>{copy.installed}</strong><small>{moduleState.loading ? copy.loading : copy.moduleCount(moduleState.modules.filter(module => module.status === 'ready').length, moduleState.modules.length)}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
@@ -254,7 +290,7 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
         <div hidden={searching && !matchesSettingsEntry(settingsEntries.find(entry => entry.id === 'modules.repositories')!, search, categories)}><ModuleRepositories preparation={preparedFor('modules', 'module-repository')} searchQuery={search} installedModules={moduleState.modules} moduleBusy={!!moduleBusy} onActivate={id => toggleModule(id, true)} /></div>
       </section>
       {contributedSettings.filter(item => visitedModuleSettings.has(item.categoryId)).map(item => <section key={`${item.moduleId}:${item.id}`} hidden={!visible(item.categoryId)} aria-label={item.title}>
-        {searching && <h3 className="settings-result-category">{item.title}</h3>}
+        {searching && <h2 className="settings-result-category">{item.title}</h2>}
         <item.Component title={item.title} suggestions={moduleSuggestions.filter(itemSuggestion => itemSuggestion.category === item.categoryId)} onDismissSuggestion={dismissModuleSuggestion} searchQuery={search} />
       </section>)}
     </main>

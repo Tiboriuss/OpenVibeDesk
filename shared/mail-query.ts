@@ -35,6 +35,9 @@ export const mailQuerySchema = z.object({
   cursor: z.string().min(1).max(8192).optional().describe('Unverändertes nextCursor der vorherigen Seite mit denselben Filtern, Konten, Ordnern und derselben Sortierung.')
 }).strict().refine(validScope, 'Bitte entweder ein Konto oder alle Konten sowie entweder Ordner oder alle Ordner angeben.');
 
+/** Renderer pages can use a larger batch than messages exposed to the assistant. */
+export const mailWindowQuerySchema = mailQuerySchema.safeExtend({ limit: z.number().int().min(1).max(50).optional() });
+
 export type MailFilter = z.infer<typeof mailFilterSchema>;
 export type MailQuerySort = z.infer<typeof mailQuerySortSchema>;
 export type MailQueryRequest = z.infer<typeof mailQuerySchema>;
@@ -53,6 +56,9 @@ export interface MailCountResult {
   resolvedRange?: { start: string; end: string; timeZone?: string };
 }
 export interface MailQueryResult extends MailCountResult {
+  /** Position within the complete, scoped query order. */
+  offset?: number;
+  previousCursor?: string;
   messages: ImapMessage[];
   hasMore: boolean;
   nextCursor?: string;

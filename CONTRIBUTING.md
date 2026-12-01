@@ -34,6 +34,8 @@ Do not commit user data, API keys, `.env` files, databases, or generated applica
 
 ## Building modules
 
+Use the [desktop interaction rules](docs/desktop-interaction.md) when contributing a window, command bar, settings form or reference picker. Bundled and self-contained HTML views share the same keyboard, layout and feedback conventions.
+
 The OVD Assistant is the required `ovd-assistant` module. Domain modules register through a manifest; the chat must not need module-specific prompts or hardcoded tool catalogs. A company module can own its windows, settings, domain functions and chat references without changing OVD core.
 
 Choose the extension path that matches the work:

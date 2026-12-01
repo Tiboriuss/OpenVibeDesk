@@ -2,7 +2,7 @@ import { formDetail } from './form-feedback';
 import { useEffect, useRef, useState } from 'react';
 import { LocaleProvider, uiText, useUiLocale } from './locale';
 import { defaultUiLocale } from '../shared/locale';
-import { X } from 'lucide-react';
+import { CircleAlert, X } from 'lucide-react';
 import { useAppUpdateStatus } from './useAppUpdateStatus';
 import { OvdBar } from './OvdBar';
 import { ChatView } from './ChatView';
@@ -42,6 +42,8 @@ function NativePanel({ state, error, setError }: { state: RendererWorkspaceState
   const locale = useUiLocale();
   const copy = uiText[locale];
   const labels = assistantText[locale];
+  const viewBody = useRef<HTMLDivElement>(null);
+  const noticeReturnFocus = useRef<HTMLElement | null>(null);
   const saveFeedback = useWorkspaceSaveFeedback();
   const moduleState = useWorkspaceModules();
   const moduleAttention = useModuleAttention(view === 'dock');
@@ -200,17 +202,30 @@ function NativePanel({ state, error, setError }: { state: RendererWorkspaceState
   return <div className={`native-panel native-${view} ${state.settings.textSize === 'large' ? 'large-text' : ''}`}>
     <WindowChrome title={title} assistantPinned={view === 'chat' && state.assistantPinSupported ? state.settings.assistantAlwaysOnTop : undefined} onError={setError} />
     <WorkspaceSaveNotice {...saveFeedback} />
-    <div className="native-view-body">
-    {ModuleComponent && <ModuleComponent title={contributedView.title} state={state} onAction={action} onError={setError} />}
-    {['mail', 'draft', 'files', 'module'].includes(view) && !ModuleComponent && <div className="module-host-status" role="status">{moduleState.loading ? copy.moduleLoading : moduleState.error || copy.moduleUnavailable}</div>}
-    {view === 'chat' && composer.unresolved && composer.unresolved !== sessionId && <div className="workspace-save-notice" role="status">
+    {error && <div className="workspace-notice workspace-action-error">
+      <CircleAlert size={16} aria-hidden="true" />
+      <span role="alert">{formDetail(error, locale) || error}</span>
+      <button type="button" aria-label={copy.dismissError} title={copy.dismissError}
+        onFocus={event => {
+          noticeReturnFocus.current = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
+        }}
+        onClick={() => {
+          setError('');
+          const previous = noticeReturnFocus.current;
+          if (previous?.isConnected && previous.getClientRects().length) previous.focus({ preventScroll: true });
+          if (document.activeElement !== previous || !previous) viewBody.current?.focus({ preventScroll: true });
+        }}><X size={15} aria-hidden="true" /></button>
+    </div>}
+    {view === 'chat' && composer.unresolved && composer.unresolved !== sessionId && <div className="workspace-notice" role="status">
       <span>{copy.unsavedOther}</span>
       <button type="button" onClick={() => void openChat(composer.unresolved!)}>{copy.openDraft}</button>
     </div>}
+    <div className="native-view-body" ref={viewBody} tabIndex={-1}>
+    {ModuleComponent && <ModuleComponent title={contributedView.title} state={state} onAction={action} onError={setError} />}
+    {['mail', 'draft', 'files', 'module'].includes(view) && !ModuleComponent && <div className="module-host-status" role="status">{moduleState.loading ? copy.moduleLoading : moduleState.error || copy.moduleUnavailable}</div>}
     {view === 'chat' && <ChatView state={state} prompt={prompt} setPrompt={setPrompt} references={pendingReferences} referencesLoading={referencesLoading} referenceError={referenceError} onModuleReferenceDrop={reference => void referenceModuleResource(reference)} onRemoveModuleReference={removeModuleReference} onCancelModuleReferences={cancelReferenceRequests} emailReference={pendingEmail} emailLoading={emailLoading} emailError={emailError} onEmailDrop={id => void referenceEmail(id)} onRemoveEmail={removeEmail} sessionRef={sessionRef} setSessionRef={setSessionRef} composerLocked={locked} composerIssue={composer.issue} savedComposer={composer.host?.content} onResolveComposer={keep => { if (sessionId) void composer.resolve(sessionId, keep); }} onSend={() => void sendChat()} onStop={() => void window.workspace.cancelChat()} onAgentSettings={() => void window.workspace.openAgentSettings().catch(reason => setError(String(reason)))} onNew={() => void createChat()} onSessions={() => void action({ type: 'open_window', kind: 'sessions' })} onForkEdit={id => void forkMessage(id)} onReformulate={id => void reformulateMessage(id)} onContinue={id => void continueMessage(id)} sending={sending || !!state.presentation?.streamingSessionId} error={chatError} tier={tier} setTier={setTier} thinking={(tier === 'smart' ? state.ai?.smartThinking : state.ai?.simpleThinking) ?? 'off'} />}
     {view === 'sessions' && <SessionsView state={state} onCreate={() => void createChat()} onOpen={id => void openChat(id)} onRename={(id, title) => window.workspace.renameChatSession(id, title)} onReference={id => void window.workspace.referenceChatSession(id).catch(err => setError(String(err)))} />}
     {view === 'settings' && <SettingsView settings={state.settings} assistantPinSupported={state.assistantPinSupported} updateStatus={updateStatus} onUpdate={patch => window.workspace.updateSettings(patch)} />}
     </div>
-    {error && <div className="native-error" role="alert"><span>{error}</span><button type="button" aria-label={copy.dismissError} title={copy.close} onClick={() => setError('')}><X size={15}/></button></div>}
   </div>;
 }

@@ -37,7 +37,7 @@
 - Execute third-party modules only after explicit local approval of their file fingerprint. Changed code requires new approval. The separate backend process isolates crashes but is not an OS sandbox; do not describe declared permissions as enforced OS boundaries.
 - The actual mail interface follows the [mail design](docs/mail-design.md), and settings follow the [settings design](docs/settings-design.md). Both are lasting product requirements and include future development stages.
 - Focus on real accounts and content. Do not add a separate visible demo or sample mode as a substitute for the actual interface.
-- Keep the interface consistent: compact title bars, lean views, understandable labels, accessible icons, and usable narrow-window layouts.
+- Apply the [desktop interaction rules](docs/desktop-interaction.md) to host and module views. Keep primary commands stable, give paging secondary emphasis, and retain visible keyboard focus and a route back from detail views. Exercise the affected task at a narrow width as well as a comfortable one.
 - Visual identity follows the supplied CI package, [brand guide](docs/brand.md), 20 unchanged `ovd-*.svg` master files under [assets/brand](assets/brand/), and [design tokens](assets/brand/source/tokens.json). The symbol has O/D with pupils, an upper navy V, and a separate violet triangle underneath; do not remove or redraw them. Use the supplied wordmark paths and local Manrope font with its OFL license. Do not add effects; respect clear space and minimum sizes. Violet on Lavender has only 4.21:1 contrast: use Navy or Ink for normal text on that background.
 
 # Preserve existing workflows

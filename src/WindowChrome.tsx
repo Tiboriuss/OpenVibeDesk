@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Maximize2, Minus, Pin, X } from 'lucide-react';
+import { formError } from './form-feedback';
 import { settingsText } from './settings-copy';
 import { BrandMark } from './BrandMark';
 import { useUiLocale } from './locale';
 import type { WindowControl } from '../shared/model';
 
 const chromeText = {
-  de: { minimize: 'Fenster minimieren', maximize: 'Fenster maximieren oder wiederherstellen', close: 'Fenster schließen' },
-  en: { minimize: 'Minimize window', maximize: 'Maximize or restore window', close: 'Close window' }
+  de: { minimize: 'Fenster minimieren', maximize: 'Fenster maximieren oder wiederherstellen', close: 'Fenster schließen', controlFailed: 'Fensteraktion fehlgeschlagen.' },
+  en: { minimize: 'Minimize window', maximize: 'Maximize or restore window', close: 'Close window', controlFailed: 'Window action failed.' }
 };
 
 export function WindowChrome({ title, assistantPinned, onError }: { title: string; assistantPinned?: boolean; onError(message: string): void }) {
@@ -20,7 +21,7 @@ export function WindowChrome({ title, assistantPinned, onError }: { title: strin
     catch { onError(copy.pinSaveFailed); }
     finally { setSavingPin(false); }
   }
-  const control = (action: WindowControl) => { void window.workspace.controlWindow(action).catch(error => console.error('Window control failed', error)); };
+  const control = (action: WindowControl) => { void window.workspace.controlWindow(action).catch(error => onError(formError(error, labels.controlFailed, locale))); };
   return <header className="window-chrome" onDoubleClick={() => control('toggleMaximize')}>
     <span className="window-chrome-brand" aria-hidden="true" title="OpenVibeDesk"><BrandMark inverse size={48} /></span>
     <span className="window-chrome-title" title={title}>{title}</span>

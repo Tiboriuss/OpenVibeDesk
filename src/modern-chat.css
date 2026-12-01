@@ -133,8 +133,8 @@
 .thinking-label { display:inline-flex; align-items:center; gap:4px; min-height:24px; }
 @media (max-width:480px) { .thinking-label { justify-content:center; min-width:24px; }.thinking-label>span { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; } }
 
-.chat-load-earlier { display:block; margin:0 auto 12px; border:1px solid var(--line); border-radius:7px; background:var(--paper); color:var(--ink); padding:6px 10px; font:inherit; font-size:12px; cursor:pointer; }
-.chat-load-earlier[aria-disabled="true"] { opacity:.6; cursor:wait; }
+.chat-history-page { display:block; margin:8px auto; min-height:32px; border:1px solid var(--line); border-radius:7px; background:var(--paper); color:var(--ink); padding:6px 10px; font:inherit; font-size:12px; cursor:pointer; }
+.chat-history-page[aria-disabled="true"] { opacity:.6; cursor:wait; }
 
 .composer-recovery { display: grid; gap: 6px; }
 .composer-recovery > div { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -1,8 +1,8 @@
 export const settingsText = {
   de: {
     search: 'Einstellungen durchsuchen', searchPlaceholder: 'Einstellungen suchen …', clearSearch: 'Suche löschen',
-    categories: 'Einstellungskategorien', results: 'Suchergebnisse', searchFor: (term: string) => `Einstellungen für „${term}“`,
-    noResults: 'Keine Einstellung gefunden', searchAgain: 'Versuche einen anderen Suchbegriff.',
+    categories: 'Einstellungskategorien', results: 'Suchergebnisse',
+    noResults: 'Keine Einstellung gefunden', matchingCategories: (count: number) => count === 1 ? 'Treffer in einer Kategorie' : `Treffer in ${count.toLocaleString('de')} Kategorien`,
     languageSaveFailed: 'Sprache konnte nicht gespeichert werden. Bitte erneut auswählen.', textSizeSaveFailed: 'Textgröße konnte nicht gespeichert werden. Bitte erneut auswählen.',
     assistantPin: 'Assistent im Vordergrund halten', unpin: 'Assistentenfenster lösen', pinSaveFailed: 'Fenster-Pin konnte nicht gespeichert werden.', pinUnavailable: 'Auf diesem Desktop nicht verfügbar.',
     language: 'Oberflächensprache', system: 'System', textSize: 'Textgröße', large: 'Größer', standard: 'Standard', reset: 'Auf Standard zurücksetzen',
@@ -15,8 +15,8 @@ export const settingsText = {
   },
   en: {
     search: 'Search settings', searchPlaceholder: 'Search settings…', clearSearch: 'Clear search',
-    categories: 'Settings categories', results: 'Search results', searchFor: (term: string) => `Settings for “${term}”`,
-    noResults: 'No matching settings', searchAgain: 'Try another search term.',
+    categories: 'Settings categories', results: 'Search results',
+    noResults: 'No matching settings', matchingCategories: (count: number) => count === 1 ? 'Results in one category' : `Results in ${count.toLocaleString('en')} categories`,
     languageSaveFailed: 'Could not save the language. Select it again to retry.', textSizeSaveFailed: 'Could not save the text size. Select it again to retry.',
     assistantPin: 'Keep Assistant on top', unpin: 'Unpin Assistant window', pinSaveFailed: 'Could not save the window pin.', pinUnavailable: 'Unavailable on this desktop.',
     language: 'Interface language', system: 'System', textSize: 'Text size', large: 'Larger', standard: 'Standard', reset: 'Reset to default',

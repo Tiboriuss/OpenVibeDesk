@@ -1,9 +1,10 @@
 import { useUiLocale } from '../../../src/locale';
 import { mailText } from './mail-locale';
 import { mailFormat } from './mail-format';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ChevronDown, Download, FileText, Mail, MailCheck, MailOpen, MoreHorizontal, Paperclip, PenLine, RefreshCw, Reply, Search, Settings, X } from 'lucide-react';
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, Download, FileText, Mail, MailCheck, MailOpen, MoreHorizontal, Paperclip, PenLine, RefreshCw, Reply, Search, Settings, X } from 'lucide-react';
 import type { ImapFolder, ImapMessage, MailAccountSummary } from '../../../shared/mail';
+import type { MailViewFilter } from '../../../shared/model';
 import { HtmlMailBody } from './HtmlMailBody';
 import { MailTextReader } from './MailTextReader';
 import { writeMailDrag } from '../../../src/mail-reference';
@@ -18,6 +19,11 @@ type Props = {
   selectedAccountId: string;
   selectedFolder: string;
   selectedMessageId?: string;
+  selectedMessage?: ImapMessage;
+  listKey?: string;
+  pageOffset?: number;
+  onPreviousPage?(): void;
+  previousIsFirst?: boolean;
   focusVersion?: number;
   loading: boolean;
   loadingMore?: boolean;
@@ -48,7 +54,21 @@ type Props = {
   draftsView?: ReactNode;
 };
 
-export function ImapMailView({ largeText, accounts, folders, messages, dateBasis = 'sent', selectedAccountId, selectedFolder, selectedMessageId, focusVersion = 0, loading, loadingMore = false, bodyLoading = false, textReadRequest, error, hasMore = false, onAccount, onFolder, onSelect, onVisibleMessages, onRefresh, onLoadMore, onSettings, onSearch, searchState, queryControls, onClearSearch, onCompose, onReply, onDownloadAttachment, onToggleRead, onDisplay, onOpenLink, onDrafts, draftCount, draftsSelected = false, draftsView }: Props) {
+type ListPosition = { top: number; anchorId?: string; anchorOffset: number; focusId?: string };
+
+function mailRow(list: HTMLElement, id?: string) {
+  return id ? list.querySelector<HTMLButtonElement>(`[data-message-id="${CSS.escape(id)}"]`) : null;
+}
+
+function visibleAnchor(list: HTMLElement) {
+  const bounds = list.getBoundingClientRect();
+  const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + 1);
+  if (!hit || !list.contains(hit)) return null;
+  const row = hit.closest<HTMLElement>('[data-message-id], .imap-date-group');
+  return (row?.matches('.imap-date-group') ? row.nextElementSibling : row) as HTMLButtonElement | null;
+}
+
+export function ImapMailView({ largeText, accounts, folders, messages, dateBasis = 'sent', selectedAccountId, selectedFolder, selectedMessageId, selectedMessage, listKey, pageOffset = 0, onPreviousPage, previousIsFirst = false, focusVersion = 0, loading, loadingMore = false, bodyLoading = false, textReadRequest, error, hasMore = false, onAccount, onFolder, onSelect, onVisibleMessages, onRefresh, onLoadMore, onSettings, onSearch, searchState, queryControls, onClearSearch, onCompose, onReply, onDownloadAttachment, onToggleRead, onDisplay, onOpenLink, onDrafts, draftCount, draftsSelected = false, draftsView }: Props) {
   const locale = useUiLocale();
   const copy = mailText[locale];
   const { formatDate, dateGroup, formatSize, senderName, senderAddress, initials, folderDisplay } = mailFormat[locale];
@@ -60,17 +80,21 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
   const [query, setQuery] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [attachmentsOnly, setAttachmentsOnly] = useState(false);
-  const searchAction = useRef(onSearch); searchAction.current = onSearch;
-  const clearSearchAction = useRef(onClearSearch); clearSearchAction.current = onClearSearch;
   const messageList = useRef<HTMLDivElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
-  const returnFocusToList = useRef(false);
+  const returnFocusToList = useRef<boolean | string>(false);
+  const externallyOpenedId = useRef<string | undefined>(undefined);
+  const paginationTrigger = useRef<{ key: string; control: HTMLButtonElement } | undefined>(undefined);
+  const lastRenderedList = useRef<{ key: string; ids: string } | undefined>(undefined);
+  const positions = useRef({ folder: new Map<string, ListPosition>(), results: new Map<string, ListPosition>() });
+  const activatedVersion = useRef(0);
   const moreMenu = useRef<HTMLDetailsElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [downloading, setDownloading] = useState<{ messageId: string; index: number }>();
   const [marking, setMarking] = useState<string>();
   const [actionError, setActionError] = useState('');
-  const selected = messages.find(message => message.id === selectedMessageId);
+  const selected = selectedMessage && selectedMessage.id === selectedMessageId ? selectedMessage : messages.find(message => message.id === selectedMessageId);
   const [displayBusy, setDisplayBusy] = useState<string>();
   const [remoteCount, setRemoteCount] = useState<{ id: string; count: number }>();
   const displayFormat = selected?.display?.format ?? 'auto';
@@ -86,19 +110,42 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
   const currentAccount = accounts.find(account => account.id === selectedAccountId);
   const selectedAccount = accounts.find(account => account.id === selected?.accountId) ?? currentAccount;
   const resultCount = searchState ? `${searchState.countExact === false ? copy.atLeast + " " : ''}${searchState.total}${searchState.countExact === undefined && searchState.hasMore ? '+' : ''}` : '';
+  const jumpToFirst = previousIsFirst && !!onPreviousPage;
+  const pagedList = hasMore || !!onPreviousPage;
+  const partialResults = searchState?.complete === false || searchState?.countExact === false;
   const currentFolder = folders.find(folder => folder.path === selectedFolder);
   const folderName = currentFolder ? folderDisplay(currentFolder).label : selectedFolder || copy.mailbox;
   const filtering = !!query.trim() || unreadOnly || attachmentsOnly;
   const primaryFolders = folders.filter(folder => folderDisplay(folder).primary);
   const otherFolders = folders.filter(folder => !folderDisplay(folder).primary);
-  useEffect(() => window.workspace.onMailViewFilter(filter => {
-    if (typeof filter.query === 'string') { const value = filter.query.slice(0, 200); setQuery(value); if (value.trim()) searchAction.current?.(value.trim()); else clearSearchAction.current?.(); }
+  const applyFilter = useEffectEvent((filter: MailViewFilter) => {
+    rememberPosition();
+    if (draftsSelected) onFolder(selectedFolder);
+    if (typeof filter.query === 'string') {
+      const value = filter.query.trim();
+      setQuery(value);
+      if (value) onSearch?.(value);
+      else onClearSearch?.();
+    }
     if (typeof filter.unreadOnly === 'boolean') setUnreadOnly(filter.unreadOnly);
     if (typeof filter.attachmentsOnly === 'boolean') setAttachmentsOnly(filter.attachmentsOnly);
-  }), []);
+  });
+  useEffect(() => window.workspace.onMailViewFilter(applyFilter), []);
   useEffect(() => { setQuery(searchState?.query ?? ''); }, [searchState?.query]);
-  useEffect(() => { setShowDetail(false); }, [selectedAccountId, selectedFolder, draftsSelected]);
-  useEffect(() => { if (focusVersion > 0 && selectedMessageId) setShowDetail(true); }, [focusVersion, selectedMessageId]);
+  const listScope = listKey ?? JSON.stringify([selectedAccountId, selectedFolder, searchState?.query]);
+  useEffect(() => { setShowDetail(false); }, [listScope, draftsSelected]);
+  useEffect(() => {
+    if (focusVersion !== activatedVersion.current && selectedMessageId) {
+      activatedVersion.current = focusVersion;
+      externallyOpenedId.current = selectedMessageId;
+      // In the split view, show the matching row alongside the opened mail.
+      const list = messageList.current;
+      if (list?.clientHeight && !backButton.current?.getClientRects().length) {
+        mailRow(list, selectedMessageId)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+      setShowDetail(true);
+    }
+  }, [focusVersion, selectedMessageId]);
   useEffect(() => { setActionError(''); setShowDetails(false); }, [selectedAccountId, selectedFolder, selectedMessageId]);
   useEffect(() => {
     const dismiss = (event: PointerEvent) => { if (moreMenu.current?.open && !moreMenu.current.contains(event.target as Node)) moreMenu.current.open = false; };
@@ -152,23 +199,79 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
     return value ? dateGroup(value) : dateBasis === 'received' ? copy.missingReceivedDate : copy.missingSentDate;
   }
 
+  // Keep the folder bookmark even during a long detour through search results.
+  // Entries retain only an ID and offsets; MailWorkspace owns the actual page.
+  const history = searchState ? positions.current.results : positions.current.folder;
+  const pageKey = JSON.stringify([listScope, pageOffset, unreadOnly, attachmentsOnly, searchState ? '' : query.trim()]);
+
+  function rememberPosition(focusId?: string) {
+    const list = messageList.current;
+    if (!list?.clientHeight || !listedIds || lastRenderedList.current?.key !== pageKey) return;
+    const anchor = visibleAnchor(list);
+    const previous = history.get(pageKey);
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('[data-message-id]') : null;
+    history.delete(pageKey);
+    history.set(pageKey, {
+      top: list.scrollTop, anchorId: anchor?.dataset.messageId,
+      anchorOffset: anchor ? anchor.getBoundingClientRect().top - list.getBoundingClientRect().top : 0,
+      focusId: focusId ?? (focused && list.contains(focused) ? focused.dataset.messageId : previous?.focusId)
+    });
+    if (history.size > 64) history.delete(history.keys().next().value!);
+  }
+
   useLayoutEffect(() => {
-    if (showDetail && backButton.current?.getClientRects().length) {
-      backButton.current.focus({ preventScroll: true });
-    } else if (!showDetail && returnFocusToList.current) {
-      returnFocusToList.current = false;
-      const row = messageList.current?.querySelector<HTMLButtonElement>('.imap-message-row.selected');
-      (row ?? listHeading.current)?.focus({ preventScroll: true });
+    const list = messageList.current;
+    if (!list?.clientHeight || (!listedIds && loading)) {
+      lastRenderedList.current = undefined;
+      return;
     }
+    const previous = lastRenderedList.current;
+    if (previous?.key === pageKey && previous.ids === listedIds && !returnFocusToList.current) return;
+    const bookmark = history.get(pageKey);
+    const anchor = mailRow(list, bookmark?.anchorId);
+    if (anchor && bookmark) list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - bookmark.anchorOffset;
+    else list.scrollTop = bookmark?.top ?? 0;
+    lastRenderedList.current = { key: pageKey, ids: listedIds };
+    const trigger = paginationTrigger.current;
+    const paged = trigger && trigger.key !== pageKey;
+    if (returnFocusToList.current || (paged && document.activeElement === trigger.control)) {
+      const row = mailRow(list, bookmark?.focusId);
+      const bounds = list.getBoundingClientRect(), rect = row?.getBoundingClientRect();
+      const visibleRow = rect && rect.bottom > bounds.top && rect.top < bounds.bottom ? row : null;
+      const requestedRow = typeof returnFocusToList.current === 'string' ? mailRow(list, returnFocusToList.current) : null;
+      requestedRow?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      (requestedRow ?? visibleRow ?? anchor ?? visibleAnchor(list) ?? listHeading.current)?.focus({ preventScroll: true });
+    }
+    if (paged) paginationTrigger.current = undefined;
+    returnFocusToList.current = false;
+  }, [pageKey, listedIds, history, loading, showDetail, draftsSelected]);
+
+  useLayoutEffect(() => {
+    if (showDetail && backButton.current?.getClientRects().length) backButton.current.focus({ preventScroll: true });
   }, [showDetail, selected?.id]);
 
+  useEffect(() => { if (!loadingMore) paginationTrigger.current = undefined; }, [loadingMore]);
+
   function returnToList() {
-    returnFocusToList.current = true;
+    const external = externallyOpenedId.current;
+    returnFocusToList.current = external && external === selectedMessageId ? external : true;
+    externallyOpenedId.current = undefined;
     setShowDetail(false);
   }
-  function chooseMessage(id: string) { onSelect(id); setShowDetail(true); }
-  function updateQuery(value: string) { if (draftsSelected) onFolder(selectedFolder); setQuery(value); }
-  function submitSearch() { if (query.trim()) onSearch?.(query.trim()); else onClearSearch?.(); }
+  function chooseMessage(id: string) {
+    externallyOpenedId.current = undefined;
+    rememberPosition(id);
+    onSelect(id);
+    setShowDetail(true);
+  }
+  function changePage(control: HTMLButtonElement, keyboard: boolean, navigate?: () => void) {
+    if (!navigate || loading || loadingMore) return;
+    rememberPosition();
+    paginationTrigger.current = keyboard ? { key: pageKey, control } : undefined;
+    navigate();
+  }
+  function updateQuery(value: string) { rememberPosition(); if (draftsSelected) onFolder(selectedFolder); setQuery(value); }
+  function submitSearch() { rememberPosition(); if (query.trim()) onSearch?.(query.trim()); else onClearSearch?.(); }
   function clearSearch() { setQuery(''); onClearSearch?.(); }
   async function downloadAttachment(message: ImapMessage, index: number) {
     if (!onDownloadAttachment || downloading) return;
@@ -199,22 +302,21 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
   </select>;
 
   return <div className={`imap-mail${showDetail && selected && !draftsSelected ? ' imap-mail--detail' : ''}${draftsSelected ? ' imap-mail--drafts' : ''}`}>
-    <header className="imap-app-header">
-      <div className="imap-app-identity"><Mail size={19} /><strong>Mail</strong><span>{currentAccount?.name || copy.yourMailbox}</span></div>
-      <form className="imap-search" role="search" onSubmit={event => { event.preventDefault(); submitSearch(); }}><Search size={17} aria-hidden="true" /><input type="search" aria-label={onSearch ? copy.searchMailbox : copy.searchLoaded} placeholder={onSearch ? copy.searchPlaceholder : copy.searchLoadedPlaceholder} value={query} onChange={event => updateQuery(event.target.value)} />{query && <button type="button" onClick={clearSearch} aria-label={copy.clearSearch} title={copy.clearSearch}><X size={15} /></button>}<button type="submit" aria-label={copy.searchMail} title={copy.searchMail}><Search size={15} /></button></form>
-      <button className="imap-header-settings" type="button" onClick={onSettings} aria-label={copy.manageMailAccounts} title={copy.manageMailAccounts}><Settings size={18} /></button>
-    </header>
-    <div className="imap-commandbar" role="toolbar" aria-label={copy.mailActions}>
-      <button type="button" className="imap-compose" onClick={onCompose ?? onSettings}><PenLine size={16} /><span>{onCompose ? copy.newMessage : copy.addAccount}</span></button>
+    <header className="imap-commandbar" role="group" aria-label={copy.mailActions}>
+      {selected && !draftsSelected && <button ref={backButton} type="button" className="imap-back" aria-label={copy.backToMessages} title={copy.backToMessages} onClick={returnToList}><ArrowLeft size={15} /><span>{copy.messages}</span></button>}
+      <button type="button" className="imap-compose" aria-label={onCompose ? copy.newMessage : copy.addAccount} title={onCompose ? copy.newMessage : copy.addAccount} onClick={onCompose ?? onSettings}><PenLine size={16} /><span>{onCompose ? copy.newMessage : copy.addAccount}</span></button>
+      <form className="imap-search" role="search" aria-label={copy.searchMail} onSubmit={event => { event.preventDefault(); submitSearch(); }}>
+        <input ref={searchInput} type="search" aria-label={onSearch ? copy.searchMailbox : copy.searchLoaded} placeholder={onSearch ? copy.searchPlaceholder : copy.searchLoadedPlaceholder} value={query} onChange={event => updateQuery(event.target.value)} />
+        {query && <button type="button" onClick={() => { clearSearch(); searchInput.current?.focus(); }} aria-label={copy.clearSearch} title={copy.clearSearch}><X size={15} /></button>}
+        <button type="submit" aria-label={copy.searchMail} title={copy.searchMail}><Search size={16} /></button>
+      </form>
       {!draftsSelected && selected && <>
-        <span className="imap-command-divider" />
-        {onReply && <button type="button" className="imap-reply" disabled={!selected.bodyLoaded || bodyLoading} onClick={() => onReply(selected)} title={copy.openReply}><Reply size={16} /><span>{copy.replyAction}</span></button>}
-        {onToggleRead && <button type="button" disabled={!!marking || loading} onClick={() => void toggleRead(selected)} title={selected.read ? copy.markUnread : copy.markRead} aria-label={selected.read ? copy.markUnread : copy.markRead}>{selected.read ? <MailOpen size={16} /> : <MailCheck size={16} />}<span>{marking === selected.id ? copy.updating : selected.read ? copy.unread : copy.read}</span></button>}
+        {onReply && <button type="button" className="imap-reply" disabled={!selected.bodyLoaded || bodyLoading} onClick={() => onReply(selected)} aria-label={copy.replyAction} title={copy.openReply}><Reply size={16} /><span>{copy.replyAction}</span></button>}
+        {onToggleRead && <button type="button" disabled={!!marking || loading} onClick={() => void toggleRead(selected)} title={selected.read ? copy.markUnread : copy.markRead} aria-label={selected.read ? copy.markUnread : copy.markRead}>{selected.read ? <MailOpen size={16} /> : <MailCheck size={16} />}<span>{marking === selected.id ? copy.updating : selected.read ? copy.markUnread : copy.markRead}</span></button>}
       </>}
       <button type="button" disabled={loading || !selectedAccountId} onClick={onRefresh} title={copy.refreshMailbox} aria-label={copy.refreshMailbox}><RefreshCw size={16} className={loading ? 'imap-spin' : ''} /><span>{copy.refresh}</span></button>
       <details ref={moreMenu} className="imap-more" onBlur={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}><summary aria-label={copy.moreActions} title={copy.moreActions}><MoreHorizontal size={19} /></summary><div><button type="button" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onDrafts(); }}><FileText size={15} />{copy.localDrafts}</button><button type="button" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onSettings(); }}><Settings size={15} />{copy.manageAccounts}</button></div></details>
-      <span className="imap-command-account" title={currentAccount?.email}>{currentAccount?.email}</span>
-    </div>
+    </header>
     {queryControls}
     <div className="imap-mail-body">
       <aside className="imap-sidebar" aria-label={copy.accountAndFolders}>
@@ -232,8 +334,19 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
       <div className="imap-mobile-controls">{accountChoice}{folderChoice}</div>
       {draftsSelected ? <div className="imap-drafts-panel">{draftsView}</div> : <>
         <section className="imap-list-panel" aria-label={copy.messageList}>
-          <header className="imap-list-header"><div><h2 ref={listHeading} tabIndex={-1} title={searchState ? searchState.scope : folderName}>{searchState ? searchState.title || copy.searchResults : folderName}</h2>{(searchState || filtering) && <p title={searchState ? `${copy.loadedCount(messages.length)} · ${searchState.scope}${searchState.complete === false || searchState.countExact === false ? " " + copy.partialResult : ''}` : copy.matchesIn(filteredMessages.length, messages.length)}>{searchState ? `${copy.shortLoaded(messages.length)}${searchState.complete === false || searchState.countExact === false ? " " + copy.partialResult : ''}` : copy.matchCount(filteredMessages.length)}</p>}</div><span className="imap-count" title={searchState ? copy.totalMatches(resultCount) : copy.loadedCount(filtering ? filteredMessages.length : messages.length)}>{searchState ? resultCount : filtering ? filteredMessages.length : messages.length}</span></header>
-          {searchState && <div className="imap-search-result-bar"><button type="button" onClick={clearSearch}><ArrowLeft size={13} /> {copy.backToFolder}</button><span title={searchState.query || searchState.description}>{searchState.query ? `„${searchState.query}“` : searchState.description || copy.serverFilter}</span><details className="imap-result-details"><summary>{copy.scope}</summary><p>{searchState.scope}</p></details></div>}
+          <header className="imap-list-header">
+            <div>
+              <h2 ref={listHeading} tabIndex={-1} title={searchState ? searchState.scope : folderName}>{searchState ? searchState.title || copy.searchResults : folderName}</h2>
+              {searchState && (!pagedList || partialResults) && <p title={searchState.scope}>
+                {copy.shortLoaded(messages.length)}{partialResults && ' ' + copy.partialResult}
+              </p>}
+              {filtering && !searchState && <p title={copy.matchesIn(filteredMessages.length, messages.length)}>{copy.matchCount(filteredMessages.length)}</p>}
+            </div>
+            {(searchState || !pagedList) && <span className="imap-count" title={searchState ? copy.totalMatches(resultCount) : copy.loadedCount(filtering ? filteredMessages.length : messages.length)}>
+              {searchState ? resultCount : filtering ? filteredMessages.length : messages.length}
+            </span>}
+          </header>
+          {searchState && <div className="imap-search-result-bar"><button type="button" onClick={() => { returnFocusToList.current = true; clearSearch(); }}><ArrowLeft size={13} /> {copy.backToFolder}</button><span title={searchState.query || searchState.description}>{searchState.query ? `„${searchState.query}“` : searchState.description || copy.serverFilter}</span><details className="imap-result-details"><summary>{copy.scope}</summary><p>{searchState.scope}</p></details></div>}
           <div className="imap-list-filters" aria-label={copy.messageFilters}><div className="imap-list-tabs"><button type="button" aria-pressed={!unreadOnly} onClick={() => setUnreadOnly(false)}>{copy.all}</button><button type="button" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)}>{copy.unread}</button></div><button type="button" className="imap-attachment-filter" aria-pressed={attachmentsOnly} onClick={() => setAttachmentsOnly(value => !value)} title={copy.attachmentsOnly} aria-label={copy.hasAttachment}><Paperclip size={15} /></button></div>
           {filtering && !searchState && <p className="imap-search-scope">{filteredMessages.length} {copy.of} {messages.length} {copy.loadedMessages}{query.trim() && onSearch ? " " + copy.enterToSearch : ''}</p>}
           {searchState && (unreadOnly || attachmentsOnly) && <p className="imap-search-scope">{filteredMessages.length} {copy.of} {messages.length} {copy.loadedMatches}</p>}
@@ -241,7 +354,7 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
           {(loading || searchState?.loading) && <p className="imap-list-status" role="status">{searchState?.loading ? copy.searching : copy.loadingMessages}</p>}
           {!loading && !error && messages.length === 0 && <p className="imap-list-status">{searchState ? copy.noMatches : accounts.length ? copy.emptyFolder : copy.setupToLoad}</p>}
           {!loading && !error && messages.length > 0 && filtering && filteredMessages.length === 0 && <p className="imap-list-status" role="status">{copy.emptyFiltered}</p>}
-          <div className="imap-message-list" ref={messageList}>
+          <div className="imap-message-list" ref={messageList} onScroll={() => rememberPosition()}>
             {filteredMessages.map((message, index) => {
               const value = listDate(message), label = dateBasis === 'received' ? copy.receivedTime : copy.sentDate;
               const preview = (message.preview || (message.bodyLoaded ? message.bodyText : '')).replace(/\s+/g, ' ').trim();
@@ -249,14 +362,22 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
                 <span className="imap-row-unread">{!message.read && <span className="imap-unread-dot" aria-label={copy.unread} />}</span><span className="imap-message-content"><span className="imap-message-top"><strong>{senderName(message.from)}</strong><time dateTime={value} title={value ? `${label}: ${formatDate(value, true)}` : copy.unknownDate(label)}>{value ? formatDate(value) : copy.unknown}</time></span><span className="imap-message-subject-line"><span className="imap-message-subject">{message.subject || copy.noSubject}</span>{message.attachments.length > 0 && <span className="imap-message-flags" title={`${message.attachments.length} ${message.attachments.length === 1 ? copy.attachment : copy.attachments}`}><Paperclip size={12} aria-label={copy.hasAttachment}/><span>{message.attachments.length}</span></span>}</span>{preview && <span className="imap-message-preview">{preview}</span>}</span>
               </button></Fragment>;
             })}
-            {hasMore && onLoadMore && <button type="button" className="imap-load-more" disabled={loading || loadingMore} onClick={onLoadMore}>{loadingMore ? copy.loading : copy.loadOlder}</button>}
           </div>
+          {pagedList && <nav className="imap-page-navigation" aria-label={copy.messagePages}>
+            <span role="status">{loadingMore ? copy.loading : messages.length > 0 ? copy.messageRange(pageOffset + 1, pageOffset + messages.length) : copy.shortLoaded(0)}</span>
+            <button type="button" aria-label={jumpToFirst ? copy.firstPage : copy.previousPage} title={jumpToFirst ? copy.firstPage : copy.previousPage} aria-disabled={!onPreviousPage || loading || loadingMore}
+              onClick={event => changePage(event.currentTarget, event.detail === 0, onPreviousPage)}>{jumpToFirst ? <ChevronsLeft size={16} aria-hidden="true" /> : <ChevronLeft size={16} aria-hidden="true" />}</button>
+            <button type="button" aria-label={copy.nextPage} title={copy.nextPage} aria-disabled={!hasMore || loading || loadingMore}
+              onClick={event => changePage(event.currentTarget, event.detail === 0, hasMore ? onLoadMore : undefined)}><ChevronRight size={16} aria-hidden="true" /></button>
+          </nav>}
         </section>
         <section className="imap-detail" aria-label={copy.openMessage}>
-          <div className="imap-detail-header"><button ref={backButton} className="imap-back" type="button" onClick={returnToList}><ArrowLeft size={15} /> {copy.messages}</button><span>{selected ? copy.reader : copy.noSelection}</span>{selected && <button type="button" className="imap-details-toggle" aria-expanded={showDetails} onClick={() => setShowDetails(value => !value)}>Details <ChevronDown size={14} className={showDetails ? 'expanded' : ''} /></button>}</div>
           {selected ? <div key={selected.id} className="imap-detail-scroll"><article className="imap-detail-body">
             {(actionError || error) && <p className="imap-error imap-action-error" role="alert">{actionError || error}</p>}
-            <h2 draggable onDragStart={event => writeMailDrag(event.dataTransfer, selected.id)} title={copy.dragHint}>{selected.subject || copy.noSubject}</h2>
+            <div className="imap-reader-title">
+              <h2 draggable onDragStart={event => writeMailDrag(event.dataTransfer, selected.id)} title={copy.dragHint}>{selected.subject || copy.noSubject}</h2>
+              <button type="button" className="imap-details-toggle" aria-expanded={showDetails} onClick={() => setShowDetails(value => !value)}>{copy.details} <ChevronDown size={14} className={showDetails ? 'expanded' : ''} /></button>
+            </div>
             <div className="imap-sender-line"><div className="imap-avatar" aria-hidden="true">{initials(selected.from)}</div><div className="imap-sender"><strong>{senderName(selected.from)}</strong><small title={selected.from}>{senderAddress(selected.from)}</small></div><time dateTime={selected.date} title={copy.sentDate}>{formatDate(selected.date, true)}</time></div>
             <div className="imap-recipient-line"><span>{copy.to}</span><span title={selected.to}>{selected.to || copy.noRecipientSpecified}</span></div>
             {showDetails && <dl className="imap-metadata"><div><dt>{copy.from}</dt><dd>{selected.from}</dd></div><div><dt>{copy.to}</dt><dd>{selected.to || copy.unspecified}</dd></div>{selected.cc && <div><dt>CC</dt><dd>{selected.cc}</dd></div>}<div><dt>{copy.account}</dt><dd>{selectedAccount?.email}</dd></div>{selected.folder && <div><dt>{copy.folder}</dt><dd>{selected.folder}</dd></div>}{selected.receivedAt && <div><dt>{copy.received}</dt><dd>{formatDate(selected.receivedAt, true)}</dd></div>}{selected.messageId && <div><dt>{copy.messageId}</dt><dd>{selected.messageId}</dd></div>}</dl>}
