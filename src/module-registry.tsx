@@ -2,12 +2,11 @@ import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import { Archive, Bot, Calendar, FilePlus2, FileText, Folder, FolderClock, Grid2X2, Mail, Package, Settings, type LucideIcon } from 'lucide-react';
 import { ModuleViewHost } from './ModuleViewHost';
 import { uiText, useUiLocale } from './locale';
-import { defaultUiLocale, type UiLocale } from '../shared/locale';
 import type { ModuleInfo } from '../shared/modules';
 import type { WindowKind, WorkspaceState } from '../shared/model';
 import type { UiAction } from '../shared/actions';
 import type { SettingsSuggestion } from './settings-preparation';
-import { localizedCoreNavigation, orderNavigationEntries } from '../shared/navigation';
+import { coreNavigationEntries, orderNavigationEntries } from '../shared/navigation';
 
 export type ModuleViewProps = { title?: string; state: WorkspaceState; onAction(action: UiAction): Promise<void>; onError(message: string): void };
 export type ModuleSettingsProps = { title?: string; suggestions: SettingsSuggestion[]; onDismissSuggestion(token: number): void; searchQuery: string };
@@ -18,12 +17,14 @@ const MailDraftModuleView = lazy(() => import('./modules/mail').then(module => (
 const MailModuleSettings = lazy(() => import('./modules/mail').then(module => ({ default: module.MailModuleSettings })));
 const FilesModuleView = lazy(() => import('./modules/files').then(module => ({ default: module.FilesModuleView })));
 const McpModuleSettings = lazy(() => import('./modules/mcp').then(module => ({ default: module.McpModuleSettings })));
+const PdfModuleView = lazy(() => import('../modules/ovd-pdf/frontend').then(module => ({ default: module.PdfModuleView })));
 function ModuleLoading() {
   return <div className="module-host-status" role="status">{uiText[useUiLocale()].moduleLoading}</div>;
 }
 
 /** Executable renderer adapters are bundled and trusted; manifests never execute arbitrary renderer code. */
 const adapters: Record<string, FrontendAdapter> = {
+  'ovd-pdf': { views: { pdf: () => <Suspense fallback={<ModuleLoading />}><PdfModuleView /></Suspense> }, settings: {} },
   'ovd-mcp': {
     views: {},
     settings: { 'mcp-settings': props => <Suspense fallback={<ModuleLoading />}><McpModuleSettings searchQuery={props.searchQuery} /></Suspense> }
@@ -87,9 +88,9 @@ export interface WorkspaceNavigationEntry {
   id: string; title: string; icon?: string; order: number; moduleId: string; moduleTitle: string; action?: UiAction; view?: string;
 }
 /** Settings and the live app navigation use the same available entries and order. */
-export function workspaceNavigation(modules: ModuleInfo[], savedOrder?: readonly string[], locale: UiLocale = defaultUiLocale): WorkspaceNavigationEntry[] {
+export function workspaceNavigation(modules: ModuleInfo[], savedOrder?: readonly string[]): WorkspaceNavigationEntry[] {
   const entries: WorkspaceNavigationEntry[] = [
-    ...localizedCoreNavigation(locale).map(item => ({ ...item, moduleTitle: 'OpenVibeDesk' })),
+    ...coreNavigationEntries,
     ...moduleNavigation(modules).map(item => ({ ...item, id: `${item.moduleId}:${item.id}`, moduleTitle: modules.find(module => module.id === item.moduleId)?.title ?? item.moduleId, order: item.order ?? 100 }))
   ];
   return orderNavigationEntries(entries, savedOrder);

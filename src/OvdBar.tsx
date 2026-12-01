@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { CircleAlert, Ellipsis, GripHorizontal, GripVertical } from 'lucide-react';
 import type { Settings } from '../shared/model';
+import type { ModuleInfo } from '../shared/modules';
 import type { ModuleAttention } from '../shared/module-attention';
 import { appUpdateText } from '../shared/app-update-copy';
-import { resolveBarSettings } from '../shared/ovd-bar';
+import { barEntryNotices, barNoticeSummary, matchesBarMenuSelection, noticesWithoutBarEntry, resolveBarSettings } from '../shared/ovd-bar';
 import { uiText, useUiLocale } from './locale';
 import { BrandMark } from './BrandMark';
 import { ModuleAttentionDot } from './ModuleAttentionDot';
@@ -14,15 +15,16 @@ const MENU_ID = '__ovd_bar_menu__';
 const SAVE_ISSUE_ID = '__workspace_save_issue__';
 
 /** Presentation only: module navigation and Bar configuration keep their Host services. */
-export function OvdBar({ settings, entries, attention, updateAvailable, error, saveIssue, onShowSaveIssue, onNavigate, onError }: {
+export function OvdBar({ settings, entries, modules, attention, updateAvailable, error, saveIssue, onShowSaveIssue, onNavigate, onError }: {
   settings?: Settings;
   entries: WorkspaceNavigationEntry[];
+  modules: ModuleInfo[];
   attention: ModuleAttention[];
   updateAvailable: boolean;
   error?: string;
   saveIssue?: string;
   onShowSaveIssue(): void;
-  onNavigate(entry: WorkspaceNavigationEntry, notices: ModuleAttention[]): Promise<void>;
+  onNavigate(entry: WorkspaceNavigationEntry, noticeIds: string[]): Promise<void>;
   onError(message: string): void;
 }) {
   const locale = useUiLocale();
@@ -34,6 +36,7 @@ export function OvdBar({ settings, entries, attention, updateAvailable, error, s
   const [presentationError, setPresentationError] = useState<string>();
   const [focusedId, setFocusedId] = useState<string>();
   const element = useRef<HTMLDivElement>(null), navigation = useRef<HTMLDivElement>(null);
+  const liveNavigation = useRef({ entries, onNavigate });
   const interaction = useRef({ hovered: false, focused: false });
   const revealFocus = useRef(false);
   const revealPointerArea = useRef<{ left: number; top: number; right: number; bottom: number } | undefined>(undefined);
@@ -51,8 +54,28 @@ export function OvdBar({ settings, entries, attention, updateAvailable, error, s
     button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   }
   async function showMenu() {
-    try { await window.workspace.showBarMenu(); }
-    catch (reason) { onError(reason instanceof Error ? reason.message : String(reason)); }
+    try {
+      const viewport = navigation.current;
+      let offered = entries; // The collapsed handle hides every navigation entry.
+      if (viewport) {
+        const bounds = viewport.getBoundingClientRect();
+        const visible = new Set<string>();
+        for (const button of viewport.querySelectorAll<HTMLElement>('[data-bar-id]')) {
+          const rect = button.getBoundingClientRect();
+          if (rect.left >= bounds.left && rect.top >= bounds.top && rect.right <= bounds.right && rect.bottom <= bounds.bottom) {
+            visible.add(button.dataset.barId!);
+          }
+        }
+        offered = entries.filter(entry => !visible.has(entry.id));
+      }
+      const selected = await window.workspace.showBarMenu(offered.map(entry => entry.id));
+      if (!selected || !offered.some(entry => entry.id === selected.id)) return;
+      const live = liveNavigation.current;
+      const entry = live.entries.find(item => matchesBarMenuSelection(item, selected));
+      if (entry) await live.onNavigate(entry, selected.noticeIds);
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : String(reason));
+    }
   }
   async function reveal() {
     revealFocus.current = true;
@@ -84,6 +107,7 @@ export function OvdBar({ settings, entries, attention, updateAvailable, error, s
     window.addEventListener('focus', focus); window.addEventListener('blur', blur);
     return () => { mounted = false; stop(); window.removeEventListener('focus', focus); window.removeEventListener('blur', blur); };
   }, []);
+  useLayoutEffect(() => { liveNavigation.current = { entries, onNavigate }; });
   useLayoutEffect(() => {
     if (!collapsed && revealFocus.current) { revealFocus.current = false; focusButton(activeId); }
   }, [collapsed]);
@@ -107,7 +131,10 @@ export function OvdBar({ settings, entries, attention, updateAvailable, error, s
   const iconSize = Math.round(bar.barSize * .55);
   const visibleError = error || presentationError;
   const revealTitle = saveIssue ? copy.revealBarSave : copy.revealBar;
-  const revealLabel = updateAvailable ? `${revealTitle} · ${updateNotice}` : revealTitle;
+  const noticeSummary = barNoticeSummary(attention, modules, locale);
+  const menuNotices = noticesWithoutBarEntry(attention, entries);
+  const menuLabel = [copy.barMenu, barNoticeSummary(menuNotices, modules, locale), updateAvailable && updateNotice, visibleError].filter(Boolean).join(' · ');
+  const revealLabel = [revealTitle, noticeSummary, updateAvailable && updateNotice].filter(Boolean).join(' · ');
   const style = { '--bar-size': `${bar.barSize}px`, '--bar-icon-size': `${iconSize}px`, '--bar-opacity': bar.barOpacity / 100 } as CSSProperties;
   return <div ref={element} className={`ovd-bar ${horizontal ? 'is-horizontal' : 'is-vertical'}${collapsed ? ' is-collapsed' : ''}`} style={style}
     role="toolbar" aria-label="OVD-Bar" aria-orientation={bar.barOrientation}
@@ -138,27 +165,29 @@ export function OvdBar({ settings, entries, attention, updateAvailable, error, s
     onFocusCapture={() => reportInteraction({ focused: true })} onKeyDown={onKeyDown}
     onContextMenu={event => { event.preventDefault(); void showMenu(); }}>
     {collapsed ? <button type="button" className="ovd-bar-button ovd-bar-reveal" aria-label={revealLabel} title={revealLabel} onClick={() => { revealPointerArea.current = undefined; void reveal(); }} onFocus={() => void reveal()}><BrandMark variant="app" size={Math.round(bar.barSize * .75)} />{(attention.length > 0 || updateAvailable) && <ModuleAttentionDot pulseUntil={Math.max(0, ...attention.map(notice => notice.pulseUntil))} />}{saveIssue && <span className="ovd-bar-error ovd-bar-save-dot" aria-hidden="true" />}</button> : <>
-      <div className="ovd-bar-grip" title={copy.moveBar} aria-hidden="true">{horizontal ? <GripVertical size={13} /> : <GripHorizontal size={13} />}</div>
+      <div className="ovd-bar-grip" title={[copy.moveBar, noticeSummary].filter(Boolean).join(' · ')} aria-hidden="true">{horizontal ? <GripVertical size={13} /> : <GripHorizontal size={13} />}</div>
       <div ref={navigation} className="ovd-bar-navigation">
       {saveIssue && <button type="button" className="ovd-bar-button ovd-bar-save-issue" data-bar-id={SAVE_ISSUE_ID}
         tabIndex={activeId === SAVE_ISSUE_ID ? 0 : -1} aria-label={copy.showSaveError} title={`${copy.showSaveError} · ${saveIssue}`}
         onFocus={() => setFocusedId(SAVE_ISSUE_ID)} onClick={onShowSaveIssue}><CircleAlert size={iconSize} aria-hidden="true" /></button>}
       {entries.map(entry => {
         const Icon = moduleIcon(entry.icon);
-        const primary = entries.find(item => item.moduleId === entry.moduleId)?.id === entry.id;
-        const notices = primary ? attention.filter(notice => notice.moduleId === entry.moduleId) : [];
-        const hasUpdate = entry.id === 'settings' && updateAvailable;
-        const label = hasUpdate ? `${entry.title} · ${updateNotice}` : notices.length ? `${entry.title} · ${copy.notices(notices.length)}: ${notices.map(notice => notice.message).join(' · ')}` : entry.title;
+        const notices = barEntryNotices(entry, entries, attention);
+        const label = [entry.title, notices.length > 0 && `${copy.notices(notices.length)}: ${notices.map(notice => notice.message).join(' · ')}`].filter(Boolean).join(' · ');
         return <button type="button" className={`ovd-bar-button${entry.id === 'assistant' ? ' ovd-bar-assistant' : ''}`} key={entry.id} data-bar-id={entry.id}
           tabIndex={activeId === entry.id ? 0 : -1} aria-label={label} title={label}
           onFocus={() => { setFocusedId(entry.id); }}
-          onClick={() => { setFocusedId(entry.id); void onNavigate(entry, notices).catch(reason => onError(reason instanceof Error ? reason.message : String(reason))); }}>
-          <span className="module-attention-icon">{entry.id === 'assistant' ? <BrandMark variant="app" size={Math.round(bar.barSize * .75)} /> : <Icon size={iconSize} aria-hidden="true" />}{(notices.length > 0 || hasUpdate) && <ModuleAttentionDot pulseUntil={Math.max(0, ...notices.map(notice => notice.pulseUntil))} />}</span>
+          onClick={() => { setFocusedId(entry.id); void onNavigate(entry, notices.map(notice => notice.id)).catch(reason => onError(reason instanceof Error ? reason.message : String(reason))); }}>
+          <span className="module-attention-icon">{entry.id === 'assistant' ? <BrandMark variant="app" size={Math.round(bar.barSize * .75)} /> : <Icon size={iconSize} aria-hidden="true" />}{notices.length > 0 && <ModuleAttentionDot pulseUntil={Math.max(0, ...notices.map(notice => notice.pulseUntil))} />}</span>
         </button>;
       })}</div>
       <button type="button" className="ovd-bar-button ovd-bar-menu" data-bar-id={MENU_ID} tabIndex={activeId === MENU_ID ? 0 : -1}
-        aria-label={copy.barMenu} title={visibleError ? `${copy.barMenu} · ${visibleError}` : copy.barMenu} aria-haspopup="menu"
-        onFocus={() => setFocusedId(MENU_ID)} onClick={() => void showMenu()}><Ellipsis size={iconSize} aria-hidden="true" />{visibleError && <span className="ovd-bar-error" aria-hidden="true" />}</button>
+        aria-label={menuLabel} title={menuLabel} aria-haspopup="menu"
+        onFocus={() => setFocusedId(MENU_ID)} onClick={() => void showMenu()}>
+        <Ellipsis size={iconSize} aria-hidden="true" />
+        {(menuNotices.length > 0 || updateAvailable) && <ModuleAttentionDot pulseUntil={Math.max(0, ...menuNotices.map(notice => notice.pulseUntil))} />}
+        {visibleError && <span className="ovd-bar-error" aria-hidden="true" />}
+      </button>
     </>}
     {visibleError && <span className="sr-only" role="alert">{visibleError}</span>}
     {saveIssue && <span className="sr-only" role="alert">{saveIssue}</span>}

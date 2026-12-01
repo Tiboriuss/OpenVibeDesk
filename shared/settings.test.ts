@@ -5,7 +5,7 @@ describe('settings', () => {
   it('migrates existing workspaces with no settings', () => {
     expect(normalizeSettings(undefined)).toEqual(defaultSettings);
     expect(normalizeSettings({ dockAlwaysOnTop: false })).toEqual({ ...defaultSettings, dockAlwaysOnTop: false });
-    expect(normalizeSettings({ navigationOrder: ['files', 'assistant', 'ovd-files:files', 'settings'] }).navigationOrder).toEqual(['ovd-files:files', 'assistant', 'settings']);
+    expect(normalizeSettings({ navigationOrder: ['files', 'settings', 'assistant', 'ovd-files:files', 'sample-notes:notes'] }).navigationOrder).toEqual(['ovd-files:files', 'assistant', 'sample-notes:notes']);
     expect(normalizeSettings({ textSize: 'large', dockAlwaysOnTop: false, navigationOrder: ['assistant', 'assistant'] })).toEqual({ ...defaultSettings, textSize: 'large', dockAlwaysOnTop: false });
   });
   it('accepts supported changes and rejects invalid or unknown settings', () => {

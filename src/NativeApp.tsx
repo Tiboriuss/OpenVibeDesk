@@ -103,7 +103,7 @@ function NativePanel({ state, error, setError }: { state: RendererWorkspaceState
     const target = activeSessionId.current;
     if (editable(target)) composer.edit(target, { references: (composer.current(target)?.content.references ?? []).filter(item => moduleReferenceKey(item) !== key) });
   }
-  async function referenceModuleResource(reference: ModuleReferenceInput) {
+  async function referenceModuleResource(reference: ModuleReferenceInput, document = false) {
     const target = activeSessionId.current;
     if (!editable(target)) return;
     const key = moduleReferenceKey(reference), current = composer.current(target)?.content.references ?? [];
@@ -111,11 +111,13 @@ function NativePanel({ state, error, setError }: { state: RendererWorkspaceState
     if (current.length + referenceRequests.current.size >= MAX_MODULE_REFERENCES) { setReferenceError(labels.referenceLimit(MAX_MODULE_REFERENCES)); return; }
     const token = Symbol(); referenceRequests.current.set(key, token); setReferencesLoading(true); setReferenceError('');
     try {
-      const summary = moduleReferenceSummarySchema.parse(await window.workspace.getModuleReference(moduleReferenceInput(reference)));
-      if (moduleReferenceKey(summary) !== key) throw new Error(labels.wrongReference);
+      const resolved = document ? await window.workspace.resolveDocument(reference) : moduleReferenceInput(reference);
+      const resolvedKey = moduleReferenceKey(resolved);
+      const summary = moduleReferenceSummarySchema.parse(await window.workspace.getModuleReference(resolved));
+      if (moduleReferenceKey(summary) !== resolvedKey) throw new Error(labels.wrongReference);
       if (referenceRequests.current.get(key) === token && activeSessionId.current === target && editable(target)) {
         const selected = composer.current(target)?.content.references ?? [];
-        if (!selected.some(item => moduleReferenceKey(item) === key)) {
+        if (!selected.some(item => moduleReferenceKey(item) === resolvedKey)) {
           if (selected.length >= MAX_MODULE_REFERENCES) throw new Error(labels.referenceLimit(MAX_MODULE_REFERENCES));
           composer.edit(target, { references: [...selected, summary] });
         }
@@ -187,11 +189,9 @@ function NativePanel({ state, error, setError }: { state: RendererWorkspaceState
     finally { setSending(false); }
   }
   if (view === 'dock') {
-    const dockItems = workspaceNavigation(moduleState.modules, state?.settings.navigationOrder, locale);
-    return <OvdBar settings={state?.settings} entries={dockItems} attention={moduleAttention} updateAvailable={!!updateStatus?.update && !updateStatus.ignored} error={error || moduleState.error} saveIssue={saveFeedback.issue?.message} onShowSaveIssue={() => action({ type: 'open_window', kind: 'chat' })} onError={setError} onNavigate={async (item, notices) => {
-      const seen = notices.map(notice => notice.id);
-      if (item.id === 'settings' && updateStatus?.update && !updateStatus.ignored) await window.workspace.openAppUpdateSettings();
-      else if (item.action) await window.workspace.dispatchAction(item.action);
+    const dockItems = workspaceNavigation(moduleState.modules, state?.settings.navigationOrder);
+    return <OvdBar settings={state?.settings} entries={dockItems} modules={moduleState.modules} attention={moduleAttention} updateAvailable={!!updateStatus?.update && !updateStatus.ignored} error={error || moduleState.error} saveIssue={saveFeedback.issue?.message} onShowSaveIssue={() => action({ type: 'open_window', kind: 'chat' })} onError={setError} onNavigate={async (item, seen) => {
+      if (item.action) await window.workspace.dispatchAction(item.action);
       else if (item.view) await window.workspace.openModuleView(item.moduleId, item.view);
       if (seen.length) await window.workspace.acknowledgeModuleAttention(item.moduleId, seen);
       setError('');
@@ -223,7 +223,7 @@ function NativePanel({ state, error, setError }: { state: RendererWorkspaceState
     <div className="native-view-body" ref={viewBody} tabIndex={-1}>
     {ModuleComponent && <ModuleComponent title={contributedView.title} state={state} onAction={action} onError={setError} />}
     {['mail', 'draft', 'files', 'module'].includes(view) && !ModuleComponent && <div className="module-host-status" role="status">{moduleState.loading ? copy.moduleLoading : moduleState.error || copy.moduleUnavailable}</div>}
-    {view === 'chat' && <ChatView state={state} prompt={prompt} setPrompt={setPrompt} references={pendingReferences} referencesLoading={referencesLoading} referenceError={referenceError} onModuleReferenceDrop={reference => void referenceModuleResource(reference)} onRemoveModuleReference={removeModuleReference} onCancelModuleReferences={cancelReferenceRequests} emailReference={pendingEmail} emailLoading={emailLoading} emailError={emailError} onEmailDrop={id => void referenceEmail(id)} onRemoveEmail={removeEmail} sessionRef={sessionRef} setSessionRef={setSessionRef} composerLocked={locked} composerIssue={composer.issue} savedComposer={composer.host?.content} onResolveComposer={keep => { if (sessionId) void composer.resolve(sessionId, keep); }} onSend={() => void sendChat()} onStop={() => void window.workspace.cancelChat()} onAgentSettings={() => void window.workspace.openAgentSettings().catch(reason => setError(String(reason)))} onNew={() => void createChat()} onSessions={() => void action({ type: 'open_window', kind: 'sessions' })} onForkEdit={id => void forkMessage(id)} onReformulate={id => void reformulateMessage(id)} onContinue={id => void continueMessage(id)} sending={sending || !!state.presentation?.streamingSessionId} error={chatError} tier={tier} setTier={setTier} thinking={(tier === 'smart' ? state.ai?.smartThinking : state.ai?.simpleThinking) ?? 'off'} />}
+    {view === 'chat' && <ChatView state={state} prompt={prompt} setPrompt={setPrompt} references={pendingReferences} referencesLoading={referencesLoading} referenceError={referenceError} onModuleReferenceDrop={(reference, document) => void referenceModuleResource(reference, document)} onRemoveModuleReference={removeModuleReference} onCancelModuleReferences={cancelReferenceRequests} emailReference={pendingEmail} emailLoading={emailLoading} emailError={emailError} onEmailDrop={id => void referenceEmail(id)} onRemoveEmail={removeEmail} sessionRef={sessionRef} setSessionRef={setSessionRef} composerLocked={locked} composerIssue={composer.issue} savedComposer={composer.host?.content} onResolveComposer={keep => { if (sessionId) void composer.resolve(sessionId, keep); }} onSend={() => void sendChat()} onStop={() => void window.workspace.cancelChat()} onAgentSettings={() => void window.workspace.openAgentSettings().catch(reason => setError(String(reason)))} onNew={() => void createChat()} onSessions={() => void action({ type: 'open_window', kind: 'sessions' })} onForkEdit={id => void forkMessage(id)} onReformulate={id => void reformulateMessage(id)} onContinue={id => void continueMessage(id)} sending={sending || !!state.presentation?.streamingSessionId} error={chatError} tier={tier} setTier={setTier} thinking={(tier === 'smart' ? state.ai?.smartThinking : state.ai?.simpleThinking) ?? 'off'} />}
     {view === 'sessions' && <SessionsView state={state} onCreate={() => void createChat()} onOpen={id => void openChat(id)} onRename={(id, title) => window.workspace.renameChatSession(id, title)} onReference={id => void window.workspace.referenceChatSession(id).catch(err => setError(String(err)))} />}
     {view === 'settings' && <SettingsView settings={state.settings} assistantPinSupported={state.assistantPinSupported} updateStatus={updateStatus} onUpdate={patch => window.workspace.updateSettings(patch)} />}
     </div>

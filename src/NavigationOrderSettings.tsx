@@ -30,7 +30,7 @@ export function NavigationOrderSettings({ settings, modules, loading, searchQuer
   const list = useRef<HTMLOListElement>(null);
   const summary = useRef<HTMLElement>(null);
   const restoreFocus = useRef<{ id?: string; direction?: 'up' | 'down' } | undefined>(undefined);
-  const entries = workspaceNavigation(modules, settings.navigationOrder, locale);
+  const entries = workspaceNavigation(modules, settings.navigationOrder);
   const searching = !!searchQuery.trim();
   const visible = !searching || matchesSettingsEntry(navigationOrderEntry, searchQuery);
   const customized = !!settings.navigationOrder?.length;

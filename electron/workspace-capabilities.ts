@@ -13,6 +13,7 @@ import { diagnosticsSettingsSchema } from '../shared/diagnostics';
 import { navigationMoveSchema } from '../shared/navigation';
 import { chatHistoryRequestSchema } from '../shared/chat-history';
 import type { MailCapabilitySchemas } from '../modules/ovd-mail/backend/capabilities';
+import type { PdfCapabilitySchemas } from '../modules/ovd-pdf/backend/capabilities';
 import type { FileCapabilitySchemas } from '../modules/ovd-files/backend/capabilities';
 import type { McpCapabilitySchemas } from '../modules/ovd-mcp/backend/capabilities';
 import { repositoryInstallInputSchema } from '../shared/module-repositories';
@@ -45,6 +46,7 @@ export const capabilitySchemas = {
   'chats.open': z.object({ sessionId: id }).strict(),
   'chats.rename': z.object({ sessionId: id, title: z.string().trim().min(1).max(120) }).strict(),
   'chats.open_result': openChatResultSchema,
+  'documents.resolve': moduleReferenceInputSchema,
   'chats.attach_reference': moduleReferenceInputSchema,
   'chats.reference': z.object({ sessionId: id }).strict(),
   'chats.fork': z.object({ messageId: id, replacementText: z.string().trim().min(1).max(20000).optional() }).strict(),
@@ -93,7 +95,7 @@ export const capabilitySchemas = {
   'app.quit': z.object({}).strict()
 } as const;
 export type CoreCapabilityName = keyof typeof capabilitySchemas;
-type KnownCapabilitySchemas = typeof capabilitySchemas & MailCapabilitySchemas & FileCapabilitySchemas & McpCapabilitySchemas;
+type KnownCapabilitySchemas = typeof capabilitySchemas & MailCapabilitySchemas & FileCapabilitySchemas & PdfCapabilitySchemas & McpCapabilitySchemas;
 /** Compile-time compatibility only; optional module schemas are never loaded by the core. */
 export type CapabilityName = keyof KnownCapabilitySchemas;
 export type CapabilityArgs<N extends CapabilityName> = z.infer<KnownCapabilitySchemas[N]>;
@@ -120,6 +122,7 @@ const metadata: Record<CoreCapabilityName, CapabilityMetadata> = {
   'chats.open': { label: 'Chat öffnen', description: 'Wähle einen bestehenden Workspace-Chat aus und öffne ihn.', needsUserInteraction: false },
   'chats.rename': { label: 'Chat umbenennen', description: 'Ändere den Titel eines bestehenden Chats.', needsUserInteraction: false },
   'chats.open_result': { label: 'Gespeicherten Treffer öffnen', description: 'Öffne den exakten Modultreffer einer gespeicherten Antwort. Verwende sessionId, messageId und den Schlüssel aus resultLinks in chats.read.', needsUserInteraction: false },
+  'documents.resolve': { label: 'Dokumentleser finden', description: 'Übergib eine Dokumentquelle (moduleId, type, id) aus einem Quellmodul an den aktivierten Leser. Das Feld reference enthält moduleId, type und id des Lesers. Lade anschließend die Werkzeuge dieses Moduls zum Lesen, Suchen oder Öffnen.', needsUserInteraction: false },
   'chats.attach_reference': { label: 'Modulreferenz anhängen', description: 'Hänge die vom Quellmodul gelieferte Referenz (moduleId, type, id) an den ungesendeten Entwurf dieses Chats an. Finde die Ressource bei Bedarf mit den Werkzeugen ihres Moduls. Der Nutzer sieht die Auswahl und kann sie entfernen. Der Inhalt gilt erst beim späteren Senden.', needsUserInteraction: false },
   'chats.reference': { label: 'Chat referenzieren', description: 'Wähle einen bestehenden anderen Chat als Kontext für den aktuellen Chat aus.', needsUserInteraction: false },
   'chats.fork': { label: 'Chat abzweigen', description: 'Erstelle aus einer bestehenden Nachricht eine Chat-Abzweigung; ein optionaler neuer Text bleibt bearbeitbar.', needsUserInteraction: false },

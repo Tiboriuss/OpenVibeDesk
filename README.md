@@ -58,13 +58,14 @@ Place the OVD-Bar vertically or horizontally, resize it, adjust its background o
 | **OVD-Bar** | Vertical or horizontal floating launcher; adjustable size, background opacity and placement, optional idle collapse, keyboard navigation and module ordering. |
 | **Assistant** | A pinnable Chat window with streaming Markdown, dictation, references, saved drafts and sessions. Reformulate an answer from saved results or explicitly continue interrupted work. Choose OpenAI, Azure, a compatible API or direct ChatGPT sign-in, and set a context budget for the Assistant. |
 | **Mail** | Search and count mail across accounts, read HTML or paged text, and prepare replies with attachments. The Assistant can suggest changes to account settings, list links in a message, and open the one you choose. Local drafts survive restart, and Sent-copy filing can be retried separately from sending. |
+| **[PDF reader](docs/pdf.md)** | Open a PDF from Files or a mail attachment, ask about its contents in Chat, and follow a citation to the exact page. |
 | **Files** | Folder navigation with a path bar, filtering and sorting, text previews, drag-and-drop references in chat, and attachments for mail drafts. |
 | **MCP** | Connect local Stdio or remote Streamable HTTP servers, including servers with browser OAuth or Bearer authentication. Choose which tools the Assistant can use and review changes to an approved tool’s definition. |
 | **Module management** | Multiple public/private repositories, searchable catalogs, module installation and updates, local code approval, and shared Assistant access. |
 
-Mail, chat, files, and settings open in separate windows. The [OVD-Bar](docs/ovd-bar.md) keeps modules close at hand with adjustable orientation, size, transparency, placement and optional idle collapse. Settings use compact groups and global search.
+Mail, Chat, Files and the PDF reader open in their own windows. The [OVD-Bar](docs/ovd-bar.md) keeps your launchers together. When an entry no longer fits, open it from **…**. The same menu contains **Settings** and **Customize OVD-Bar…**.
 
-Modules can signal new activity with a small dot on their OVD-Bar and Settings icons: it briefly breathes, then stays visible until acknowledged. The Mail module uses this for newly observed Inbox activity.
+A dot marks new activity, such as incoming mail. For a module without a launcher, the dot appears on **…**, and the menu names the module.
 
 ## Modules and a small AI context
 
@@ -72,7 +73,7 @@ OVD can grow with the tools a person or small business actually uses. A module c
 
 | Extension | How it fits |
 | --- | --- |
-| **Included modules** | The Assistant (`ovd-assistant`) is required. [Mail](modules/ovd-mail/), [Files](modules/ovd-files/) and [MCP](modules/ovd-mcp/README.md) ship with the app and can be disabled individually. |
+| **Included modules** | The Assistant (`ovd-assistant`) is required. [Mail](modules/ovd-mail/), [Files](modules/ovd-files/), [PDF](docs/pdf.md) and [MCP](modules/ovd-mcp/README.md) ship with the app and can be disabled individually. |
 | **Modules from repositories** | Add independent modules from public/private GitHub repositories or HTTPS catalogs. Each source can publish multiple modules, with their own versioned updates. |
 | **MCP servers** | Connect external tools through the included MCP module. An MCP server is configured there; it is not an OVD module package and does not automatically add its own OVD interface. |
 
@@ -144,7 +145,7 @@ The build targets do not imply verified cross-compilation, signing, or productio
 - **Answer reformulation:** Uses saved snapshots and bounded result evidence in a text-only branch, even with **Without confirmations** enabled. Older answers without usable evidence cannot be reformulated safely. Editing and sending a request starts a separate new execution. See [the chat workflow](docs/getting-started.md#reformulate-an-answer).
 - **Task recovery:** A separate unencrypted local journal records agent actions before dispatch and their known outcomes. Explicit continuation reuses completed results, restricts retries to eligible original steps, and blocks unknown effects until a module can reconcile them. New unplanned changes require a new request; restarting the app never resumes actions automatically. See [task continuation](docs/getting-started.md#continue-an-interrupted-task).
 - **Mail:** OAuth, full synchronization, HTML composition and a durable offline cache are not implemented. The HTML reader supports a restricted subset of sender formatting; remote images start blocked and are enabled per message. SMTP server acceptance does not guarantee delivery. Sent-copy filing has its own visible status and retry; a filing failure never triggers another SMTP send.
-- **Files:** UTF-8 text files up to 2 MiB can be read in pages. PDF, Office, and other binary formats currently provide metadata. Local paths are accessible within operating-system permissions; Documents is a starting location, not an access boundary.
+- **Files:** UTF-8 text files up to 2 MiB can be read in pages. The optional PDF reader extracts embedded page text. Files provides metadata for other unsupported binary formats. Local paths are accessible within operating-system permissions; Documents is a starting location, not an access boundary.
 - **Extensions:** MCP supports browser OAuth for HTTP servers through pre-registered clients or dynamic registration; see [setup and compatibility limits](modules/ovd-mcp/README.md#oauth-for-http-servers). MCP resources, prompts, and the legacy SSE transport are not implemented. Local MCP servers and approved third-party modules run with normal user permissions, outside an operating-system sandbox.
 
 With Workspace tools enabled, the Assistant can search and read configured mail and files and navigate their views for your task without individual read approvals. Sending and other protected actions use the shared confirmation flow. The explicitly saved **Without confirmations** mode (German: **Ohne Abfragen**) can skip individual confirmations for requested assistant actions. MCP tool permissions and approval of third-party module code remain separate.
@@ -153,7 +154,7 @@ The internal package name `ai-workspace` and storage identifiers are retained to
 
 ## Next steps
 
-The [maturation plan](docs/maturation-plan.md) prioritizes the existing Assistant, Mail, Files and MCP modules, with dependencies and practical acceptance criteria. It adds no new product modules.
+The [maturation plan](docs/maturation-plan.md) prioritizes the existing workspace, with dependencies and practical acceptance criteria for its host and modules.
 
 | Priority | Focus | Next work |
 | --- | --- | --- |

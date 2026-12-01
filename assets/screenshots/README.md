@@ -2,7 +2,7 @@
 
 [Repository overview](../../README.md) · [Documentation](../../docs/README.md)
 
-The gallery follows Atlas Studio, a fictional team preparing a website launch. The original English Electron captures are from 19 November 2026. The MCP views were refreshed on 26 November for v0.1.14. Mail and Settings show the development checkout on 1 December.
+The gallery follows Atlas Studio, a fictional team preparing a website launch. The original English Electron captures are from 19 November 2026. The MCP views were refreshed on 26 November for v0.1.14. The OVD-Bar, Mail and Settings show the development checkout on 1 December.
 
 | Image | What it shows |
 | --- | --- |

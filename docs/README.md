@@ -21,7 +21,8 @@ OpenVibeDesk's documentation is maintained in English. The host interface is ava
 | --- | --- |
 | [Getting started](getting-started.md) | Installers, update notifications, local startup, account setup, working in Chat and troubleshooting. |
 | [Changelog](../CHANGELOG.md) | Release history, upgrade notes and verification scope for each version. |
-| [OVD-Bar](ovd-bar.md) | Floating launcher, orientation, sizing, transparency, placement, idle collapse and Assistant control. |
+| [OVD-Bar](ovd-bar.md) | Open hidden launchers and Settings, identify activity dots and adjust the bar. |
+| [PDF reader](pdf.md) | Ask about a PDF from Mail or Files and open the cited page from a saved answer. |
 | [AI providers](ai-providers.md) | OpenAI Chat Completions/Responses, Azure endpoints and deployments, compatible local services and direct ChatGPT OAuth/plan usage. |
 | [Speech input](speech-input.md) | Separate speech providers and credentials, Live or After-recording transcription, microphone controls, limits and Assistant configuration. |
 | [Diagnostics](diagnostics.md) | Switchable local provider logs, privacy boundaries, cross-computer support reports and Assistant controls. |
@@ -55,6 +56,7 @@ Design guides include intended behavior that is not implemented yet. The [reposi
 | Resource | What it demonstrates |
 | --- | --- |
 | [Module authoring contract](../CONTRIBUTING.md#building-modules) | Manifests, tools, UI contributions, approval, lifecycle, and resource references. |
+| [Document handoff](../CONTRIBUTING.md#document-handoff) | Supply a document from a company module or register a reader for a media type. |
 | [Module repositories](module-repositories.md) | Public/private sources, catalog browsing, installation, updates, source conflicts, package publishing and Assistant control. |
 | [Memory modules](module-memory.md) | Automatic bounded recall, sources, explicit storage, callback examples and saved request snapshots. |
 | [Module events](module-events.md) | Opt-in subscriptions, bounded publications, durable delivery, acknowledgements and background processing contracts. |
@@ -62,7 +64,7 @@ Design guides include intended behavior that is not implemented yet. The [reposi
 | [Notes module example](../examples/notes-module/README.md) | A standalone process module with its own HTML interface and settings. |
 | [MCP module](../modules/ovd-mcp/README.md) | Server setup, browser OAuth, supported protocol revisions, and reviewing changed tool definitions. |
 | [MCP server example](../examples/mcp-server/README.md) | A local server for exercising the MCP integration. |
-| [Built-in module sources](../modules/) | The required assistant and optional Mail, Files, and MCP implementations. |
+| [Built-in module sources](../modules/) | The required assistant and optional Mail, Files, PDF and MCP implementations. |
 
 The app repository defines the host and module contract. A module repository publishes prebuilt packages for that host; it is not another OVD installation. Approved modules register their contributions with the same host, and the Assistant discovers their tools only when needed. See [module architecture](architecture.md#module-startup-and-context-budgets) for the implementation.
 

@@ -60,7 +60,7 @@
     "en": {
       "title": "OVD Assistant",
       "description": "Manage chats, drafts, references, tasks, windows, time, calculations, the OVD-Bar, settings, interface language, diagnostics and module repositories. Rephrase a reply or continue a saved task.",
-      "keywords": ["assistant", "settings", "language", "appearance", "preferences", "German", "English", "save", "retry", "storage", "recovery", "restart crashed module", "chat", "history", "diagnostics", "tools", "modules", "bar", "dock", "navigation", "order", "reference", "window", "task", "status", "audit", "context", "time", "clock", "date", "timezone", "today", "range", "calculate", "limits", "budget", "repository", "catalog", "install", "update", "notice", "notification", "event", "logging", "provider", "model", "voice", "microphone", "transcription", "dictation"],
+      "keywords": ["assistant", "settings", "language", "appearance", "preferences", "German", "English", "save", "retry", "storage", "recovery", "restart crashed module", "chat", "history", "diagnostics", "tools", "modules", "bar", "dock", "navigation", "order", "document reference reader", "window", "task", "status", "audit", "context", "time", "clock", "date", "timezone", "today", "range", "calculate", "limits", "budget", "repository", "catalog", "install", "update", "notice", "notification", "event", "logging", "provider", "model", "voice", "microphone", "transcription", "dictation"],
       "tools": {
         "context.get": {"label": "Inspect workspace context", "description": "Read bounded metadata about the current time and time zone, access and confirmation settings, open windows, active mail selection and draft, and references selected for this chat."},
         "time.now": {"label": "Read current date and time", "description": "Read the system clock, UTC and local date and time, IANA time zone, UTC offset and locale. Use the request clock for today, or refresh during a long task."},
@@ -81,6 +81,7 @@
         "chats.open": {"label": "Open chat", "description": "Select and open an existing workspace chat by ID."},
         "chats.rename": {"label": "Rename chat", "description": "Set the title of an existing chat."},
         "chats.open_result": {"label": "Open saved result", "description": "Open the exact module item behind a saved chat result. Use sessionId, messageId and the key from resultLinks in chats.read."},
+        "documents.resolve": {"label": "Resolve document reader", "description": "Pass a source document identity (moduleId, type, id) to its enabled reader. Returns reference with the reader moduleId, type and id. Discover that module’s tools to search, read and open the document."},
         "chats.attach_reference": {"label": "Attach a module reference", "description": "Attach the resource identity (moduleId, type, id) supplied by its module to the unsent draft of this chat. Find the resource through its module tools if needed. The user can review or remove the selection. Its content applies only when the user later sends the draft."},
         "chats.reference": {"label": "Reference a chat", "description": "Attach another saved chat as context for the current chat."},
         "chats.fork": {"label": "Branch chat", "description": "Create a branch from an existing message. Optional replacement text stays editable before sending."},
@@ -151,6 +152,7 @@
     "chats.open",
     "chats.rename",
     "chats.open_result",
+    "documents.resolve",
     "chats.attach_reference",
     "chats.reference",
     "chats.fork",

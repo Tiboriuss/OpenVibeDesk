@@ -1,0 +1,17 @@
+.pdf-reader { display: flex; flex-direction: column; flex: 1; height: 100%; min-width: 0; min-height: 0; background: #e9ebf1; }
+.pdf-toolbar { display: flex; align-items: center; gap: .35rem; padding: .3rem .6rem; border-bottom: 1px solid #d5d8e2; background: #fff; }
+.pdf-toolbar strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .9rem; }
+.pdf-toolbar button { display: grid; place-items: center; border: 0; border-radius: .3rem; width: 2rem; height: 2rem; background: transparent; color: inherit; }
+.pdf-toolbar button:enabled:hover { background: #eeedf8; }
+.pdf-toolbar button:disabled { opacity: .4; }
+.pdf-toolbar form { display: flex; align-items: center; gap: .35rem; white-space: nowrap; }
+.pdf-toolbar input { width: 4.3em; padding: .2em .3em; border: 1px solid #bcc3d0; border-radius: .3rem; text-align: center; font: inherit; }
+.pdf-pages { flex: 1; overflow: auto; min-height: 0; padding-block: 12px; }
+.pdf-sheet { position: relative; margin-inline: auto; overflow: hidden; background: white; box-shadow: 0 1px 5px #20233830; }
+.pdf-sheet canvas { display: block; width: 100%; height: 100%; }
+.pdf-notice { padding: .6rem; background: white; }
+.pdf-text-layer { position: absolute; inset: 0; overflow: clip; line-height: 1; letter-spacing: normal; word-spacing: normal; transform-origin: 0 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.pdf-text-layer :is(span, br) { position: absolute; color: transparent; white-space: pre; user-select: text; cursor: text; transform-origin: 0 0; }
+.pdf-text-layer > :not(.markedContent), .pdf-text-layer .markedContent span:not(.markedContent) { --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.pdf-text-layer .markedContent { display: contents; }
+.pdf-text-layer ::selection { background: #7061e359; color: transparent; }

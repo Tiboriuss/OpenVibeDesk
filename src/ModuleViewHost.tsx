@@ -48,17 +48,21 @@ export function ModuleViewHost({ moduleId, viewId, title, lifecycle }: { moduleI
       const value = event.data as Record<string, unknown>;
       // Late subscribers can request the current locale without invoking a module tool.
       if (value.type === 'ovd:get-locale') { shareLocale(); return; }
-      if (!['ovd:invoke', 'ovd:reference'].includes(String(value.type)) || typeof value.requestId !== 'string' || !value.requestId || value.requestId.length > 100) return;
+      if (!['ovd:invoke', 'ovd:reference', 'ovd:open-document', 'ovd:reference-document'].includes(String(value.type)) || typeof value.requestId !== 'string' || !value.requestId || value.requestId.length > 100) return;
       const source = event.source as Window;
       const respond = (result: unknown) => { if (active && source === frame.current?.contentWindow) source.postMessage({ type: 'ovd:result', requestId: value.requestId, ...result as object }, '*'); };
       let size: number;
-      try { size = JSON.stringify(value.type === 'ovd:reference' ? value.reference : value.args ?? {}).length; } catch { return; }
+      try { size = JSON.stringify(value.type === 'ovd:invoke' ? value.args ?? {} : value.reference).length; } catch { return; }
       if (size > 16000 || inFlight.current.size >= 8 || inFlight.current.has(value.requestId)) { respond({ ok: false, error: messages[currentLocale.current].limit }); return; }
-      if (value.type === 'ovd:reference') {
+      if (value.type !== 'ovd:invoke') {
         const reference = moduleReferenceInputSchema.safeParse(value.reference);
         if (!reference.success || reference.data.moduleId !== moduleId) { respond({ ok: false, error: messages[currentLocale.current].ownReferences }); return; }
         inFlight.current.add(value.requestId);
-        void window.workspace.referenceModuleResource(moduleId, reference.data).then(() => respond({ ok: true, result: { selected: true } })).catch(reason => respond({ ok: false, error: formDetail(reason, currentLocale.current) || messages[currentLocale.current].referenceError })).finally(() => inFlight.current.delete(value.requestId as string));
+        const open = value.type === 'ovd:open-document';
+        const operation = open ? window.workspace.openDocument(reference.data)
+          : value.type === 'ovd:reference-document' ? window.workspace.referenceDocument(reference.data)
+          : window.workspace.referenceModuleResource(moduleId, reference.data);
+        void operation.then(() => respond({ ok: true, result: open ? { opened: true } : { selected: true } })).catch(reason => respond({ ok: false, error: formDetail(reason, currentLocale.current) || messages[currentLocale.current].referenceError })).finally(() => inFlight.current.delete(value.requestId as string));
         return;
       }
       if (typeof value.tool !== 'string' || !value.tool || value.tool.length > 128) return;

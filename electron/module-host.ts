@@ -146,7 +146,7 @@ export class ModuleHost {
     await this.recoverPackageSwap();
     try { this.config = configSchema.parse(JSON.parse(await fs.readFile(this.options.configFile, 'utf8'))); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.configError = true; }
-    await this.registry.discover({ builtInRoots: [this.options.builtInRoot], userRoots: [this.options.userRoot], disabledIds: new Set(this.config.disabled), trustedAdapters: new Set(['ovd-assistant-v1', 'ovd-mail-v1', 'ovd-files-v1', 'ovd-mcp-v1']) });
+    await this.registry.discover({ builtInRoots: [this.options.builtInRoot], userRoots: [this.options.userRoot], disabledIds: new Set(this.config.disabled), trustedAdapters: new Set(['ovd-assistant-v1', 'ovd-mail-v1', 'ovd-files-v1', 'ovd-mcp-v1', 'ovd-pdf-v1']) });
     for (const module of this.registry.listModules()) {
       const record = this.registry.getRuntimeRecord(module.id);
       if (!record) continue;
@@ -516,7 +516,9 @@ export class ModuleHost {
       if (manifest.capabilities.some(name => !catalog.some(item => item.name === name))) throw new Error('Mindestens eine deklarierte Modulfunktion ist nicht angebunden.');
       for (const capability of catalog.filter(item => manifest.capabilities.includes(item.name))) add(capability.name, capability.description, capability.parameters, capability.label, 'capability');
     } else {
+      const documentHooks = new Set([...(manifest.contributions.documentSources ?? []).map(item => item.resolveTool), ...(manifest.contributions.documentHandlers ?? []).map(item => item.acceptTool)]);
       for (const tool of manifest.tools ?? []) {
+        if (documentHooks.has(tool.name)) continue;
         let validate: ValidateFunction;
         try { validate = this.ajv.compile(tool.parameters); }
         catch { throw new Error(`Das Argument-Schema von ${tool.name} wird nicht unterstützt.`); }
@@ -673,6 +675,26 @@ export class ModuleHost {
     } finally { clearTimeout(timer); }
   }
   /** Resolve only an approved module's declared resource. Roles come from its approved manifest. */
+  /** Private document protocol. File paths and partial wire payloads never become agent tools. */
+  async invokeDocumentHook(id: string, name: string, args: Record<string, unknown>, context: CapabilityContext) {
+    this.assertAgentAccess(context);
+    const record = this.requireReady(id);
+    const manifest = record.module.manifest!;
+    const hooks = [...(manifest.contributions.documentSources ?? []).map(item => item.resolveTool), ...(manifest.contributions.documentHandlers ?? []).map(item => item.acceptTool)];
+    if (this.changing || manifest.runtime.type !== 'process' || !hooks.includes(name)) throw new Error('Document hook unavailable.');
+    this.pending.set(id, (this.pending.get(id) ?? 0) + 1);
+    try {
+      await this.registry.verifyUnchanged(id);
+      await this.startProcess(id);
+      this.assertAgentAccess(context);
+      context.signal.throwIfAborted();
+      const result = await this.runtimes.invoke(record, name, args, context.signal);
+      context.signal.throwIfAborted();
+      this.assertAgentAccess(context);
+      if (this.requireReady(id).fingerprint !== record.fingerprint) throw new Error('Document module changed.');
+      return result;
+    } finally { this.pending.set(id, Math.max(0, (this.pending.get(id) ?? 1) - 1)); }
+  }
   async resolveReference(raw: unknown, context: CapabilityContext): Promise<ModuleReference> {
     const input = moduleReferenceInputSchema.parse(raw), record = this.requireReady(input.moduleId);
     const contribution = record.module.manifest?.contributions.referenceTypes?.find(item => item.id === input.type);

@@ -76,7 +76,6 @@ const api: WorkspaceApi = {
   getAppUpdateStatus: () => ipcRenderer.invoke('updates:status'),
   checkAppUpdates: () => ipcRenderer.invoke('updates:check'),
   openAppUpdate: (version, destination) => ipcRenderer.invoke('updates:open', version, destination),
-  openAppUpdateSettings: () => ipcRenderer.invoke('updates:settings'),
   onAppUpdateStatus: callback => {
     const listener = (_event: Electron.IpcRendererEvent, status: AppUpdateStatus) => callback(status);
     ipcRenderer.on('updates:status-changed', listener);
@@ -89,7 +88,7 @@ const api: WorkspaceApi = {
     ipcRenderer.on('workspace:save-status', listener);
     return () => ipcRenderer.removeListener('workspace:save-status', listener);
   },
-  showBarMenu: () => ipcRenderer.invoke('ovd-bar:menu'),
+  showBarMenu: clippedEntryIds => ipcRenderer.invoke('ovd-bar:menu', clippedEntryIds),
   revealBar: () => ipcRenderer.invoke('ovd-bar:reveal'),
   setBarInteraction: value => ipcRenderer.send('ovd-bar:interaction', value),
   getBarPresentation: () => ipcRenderer.invoke('ovd-bar:presentation'),
@@ -117,6 +116,10 @@ const api: WorkspaceApi = {
   filesRead: request => ipcRenderer.invoke('files:read', request),
   filesOpen: request => ipcRenderer.invoke('files:open', request),
   filesChoose: kind => ipcRenderer.invoke('files:choose-entry', kind),
+  openDocument: source => ipcRenderer.invoke('documents:open', source),
+  referenceDocument: source => ipcRenderer.invoke('documents:reference', source),
+  resolveDocument: source => ipcRenderer.invoke('documents:resolve', source),
+  pdfViewDocument: target => ipcRenderer.invoke('pdf:view-document', target),
   filesReference: id => ipcRenderer.invoke('files:reference', id),
   getModuleReference: reference => ipcRenderer.invoke('chat:module-reference', reference),
   referenceModuleResource: (moduleId, reference) => ipcRenderer.invoke('modules:reference', moduleId, reference),

@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, type ReactNode } from 'react';
 import { defaultUiLocale, type UiLocale } from '../shared/locale';
+import { barNoticeText } from '../shared/ovd-bar';
 
 const LocaleContext = createContext<UiLocale>(defaultUiLocale);
 
@@ -18,7 +19,7 @@ export const uiText = {
     saveStatusUnavailable: 'Der Speicherstatus ist nicht verfügbar.', checkStatus: 'Status prüfen', checking: 'Wird geprüft …',
     retrySave: 'Erneut speichern', saving: 'Wird gespeichert …', showSaveError: 'Speicherfehler anzeigen',
     revealBar: 'OVD-Bar einblenden', revealBarSave: 'OVD-Bar einblenden · Speicherstatus prüfen', moveBar: 'OVD-Bar verschieben', barMenu: 'OVD-Bar-Menü',
-    notices: (count: number) => `${count.toLocaleString('de')} ${count === 1 ? 'Hinweis' : 'Hinweise'}`
+    notices: barNoticeText.de.notices
   },
   en: {
     loading: 'Loading workspace…', settings: 'Settings', files: 'Files', draft: 'Draft', module: 'Module',
@@ -27,6 +28,6 @@ export const uiText = {
     saveStatusUnavailable: 'Save status is unavailable.', checkStatus: 'Check status', checking: 'Checking…',
     retrySave: 'Retry save', saving: 'Saving…', showSaveError: 'Show save error',
     revealBar: 'Show OVD-Bar', revealBarSave: 'Show OVD-Bar and check save status', moveBar: 'Move OVD-Bar', barMenu: 'OVD-Bar menu',
-    notices: (count: number) => `${count.toLocaleString('en')} ${count === 1 ? 'notice' : 'notices'}`
+    notices: barNoticeText.en.notices
   }
 };

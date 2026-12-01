@@ -2,9 +2,9 @@
 
 [Documentation index](README.md) · [Architecture](architecture.md) · [Mail design](mail-design.md) · [Settings design](settings-design.md) · [Module contract](../CONTRIBUTING.md#building-modules)
 
-**Reviewed on 1 December 2026 against v0.1.15.** The original baseline is `e52f3a1`, 28 October 2026.
+**Reviewed on 1 December 2026 against v0.1.16.** The original baseline is `e52f3a1`, 28 October 2026.
 
-Make the existing workspace dependable for daily use: an action has the same meaning in the interface and Assistant, acknowledged data survives restart, large workloads remain bounded, and failures have a visible recovery path. Keep the required Assistant and the existing optional Mail, Files and MCP modules. This plan adds no new product modules.
+Make the existing workspace dependable for daily use: an action has the same meaning in the interface and Assistant, acknowledged data survives restart, large workloads remain bounded, and failures have a visible recovery path. Build on the required Assistant and the optional Mail, Files, PDF and MCP modules.
 
 **Shipped.** R01–R05 cover action recovery, bounded context and content reads, measured memory use, acknowledged saves and startup recovery. [v0.1.11](../CHANGELOG.md#v0111--19-november-2026) includes the English/German host, daily module views and shared Settings controls. [v0.1.12](../CHANGELOG.md#v0112--23-november-2026) adds GitHub release notifications and installer links.
 
@@ -14,11 +14,13 @@ Make the existing workspace dependable for daily use: an action has the same mea
 
 **v0.1.15 · 1 December 2026.** Mail and Chat can page through older online results and reopen the same message. The [R13 acceptance record](#r13-mail-search-lists-and-conversations) covers cursor validity, scroll position and keyboard focus. The desktop conventions now have one [host and module guide](desktop-interaction.md). The released interaction changes and remaining keyboard and assistive-technology work are recorded under [R18](#r18-settings-and-accessibility-consistency).
 
+**v0.1.16.** The bundled [PDF reader](pdf.md) uses [host API 5 document handoff](../CONTRIBUTING.md#document-handoff) to read Files and Mail sources and reopen cited pages. The [OVD-Bar](ovd-bar.md) groups clipped entries and Settings under **…** and identifies activity from modules without a launcher.
+
 [Starting point](#verified-starting-point) · [Delivery order](#delivery-order) · [Work packages](#work-packages) · [Milestones](#milestones-and-release-gates) · [Validation](#practical-validation-and-measurements) · [Decisions](#architecture-decisions-to-make-before-larger-changes)
 
 ## Scope and working rules
 
-This plan covers the desktop host, Assistant/chat, Mail, Files, MCP, settings, module SDK/contract, local data, performance and distribution. Adding missing everyday functions inside an existing module is in scope. A calendar, contacts module, browser, marketplace, cloud backend, multi-user system or new autonomous agent framework is not.
+This plan covers the desktop host, Assistant, Mail, Files, PDF, MCP, Settings, module contract, local data, performance and distribution. Adding missing everyday functions inside an existing module is in scope. A calendar, contacts module, browser, marketplace, cloud backend, multi-user system or new autonomous agent framework is not.
 
 - For an everyday task, exercise the window flow with no AI connection, then use the Assistant to reach the same visible, editable result through the same domain service. A workshop employee should be able to find a supplier message and prepare a reply either way. Host startup recovery must also work before a workspace, AI connection or optional module is available. [Project goal](../README.md#who-we-are-building-this-for) · [Product principles](../AGENTS.md#product-principles)
 - Keep discovery lazy. Initial requests contain short module descriptions and the two discovery tools; loading content or schemas is deliberate and bounded.
@@ -390,7 +392,7 @@ Preserve the existing paged session search and evaluate scalable indexing when m
 
 Avoid rescanning/stating every entry for each page. Use a bounded directory snapshot/index with revision-bound cursors and explicit refresh; define behavior for large directories and partial access. Preserve R04's temporary-identity LRU, bounded visible/selected pins, durable reference index and previous/next UI pages. A location ID, content version and immutable chat snapshot are different things: show changed, moved, missing or permission-denied sources rather than silently substituting content.
 
-Add back/forward navigation, useful path completion, hidden-file control, keyboard selection and a non-drag reference action where missing. An optional P2 slice can add a small file-operation set if daily use needs it: create folder, rename, copy/move and OS Trash, with collision review and per-item results. These operations are not prerequisites for a mature lightweight file reader. No permanent deletion or arbitrary execution is needed. Add PDF/image preview and bounded text extraction only after choosing maintained readers and isolation/resource limits; unsupported formats remain honestly metadata-only. Text extraction is not OCR and must not be labelled as complete document understanding.
+Add back/forward navigation, useful path completion, hidden-file control, keyboard selection and a non-drag reference action where missing. An optional P2 slice can add a small file-operation set if daily use needs it: create folder, rename, copy/move and OS Trash, with collision review and per-item results. These operations are not prerequisites for a mature lightweight file reader. No permanent deletion or arbitrary execution is needed. The bundled, optional [PDF reader](pdf.md) adds page viewing, text extraction and source links to Mail and Files through a generic document handoff. Other binary previews remain candidates for later work; unsupported formats remain honestly metadata-only. Text extraction is not OCR and must not be labelled as complete document understanding.
 
 **Acceptance:** browse a synthetic 10,000-entry folder across pages without repeated full scans or UI stalls; cancel/refresh safely. References survive restart and report source replacement. UI and Assistant target the same paths for rename/move/Trash, with no Documents-only restriction and no directory-wide content ingestion.
 

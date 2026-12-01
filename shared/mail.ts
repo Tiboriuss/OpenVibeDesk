@@ -37,7 +37,7 @@ export interface ImapMessage {
   inlineImages?: Record<string, string>;
   display?: import('./mail-display').MailDisplayState;
   bodyLoaded: boolean;
-  attachments: { name: string; size: number; part: string }[];
+  attachments: { name: string; size: number; part: string; mediaType?: string }[];
   read: boolean;
   accountId?: string;
   accountName?: string;

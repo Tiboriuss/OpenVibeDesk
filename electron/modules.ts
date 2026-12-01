@@ -46,6 +46,9 @@ const localeCatalog = z.object({
   settings: z.record(localId, localizedTitle.extend({ description: text(400).optional(), keywords: localizedKeywords.optional() })).optional(),
   tools: z.record(capabilityName, z.object({ label: text(120).optional(), description: text(500).optional(), keywords: localizedKeywords.optional() }).strict()).optional()
 }).strict();
+const mediaType = z.string().max(120).regex(/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/);
+const documentSource = z.object({ referenceType: localId, resolveTool: capabilityName.optional() }).strict();
+const documentHandler = z.object({ mediaTypes: z.array(mediaType).min(1).max(16), referenceType: localId, acceptTool: capabilityName.optional() }).strict();
 const apiRevision = z.number().int().positive();
 const hostApiRange = z.object({ min: apiRevision, max: apiRevision.optional() }).strict()
   .refine(range => range.max === undefined || range.min <= range.max);
@@ -63,7 +66,7 @@ export const moduleManifestSchema = z.object({
   runtime: z.discriminatedUnion('type', [z.object({ type: z.literal('host-adapter'), adapter: localId }).strict(), z.object({ type: z.literal('process'), entry: relativeEntry }).strict()]),
   tools: z.array(tool).max(64).optional(),
   locales: z.record(languageTag, localeCatalog).optional(),
-  contributions: z.object({ views: z.array(view).max(20).default([]), navigation: z.array(z.object({ id: localId, title: text(120), view: localId, icon: icon.optional(), order: z.number().int().min(-1000).max(1000).optional() }).strict()).max(20).default([]), settings: z.array(settings).max(20).default([]), referenceTypes: z.array(z.object({ id: localId, title: text(120), snapshotTool: capabilityName.optional(), openView: localId.optional(), usage: z.enum(['context', 'instructions']).optional() }).strict()).max(20).optional(), memory: z.object({ retrieveTool: capabilityName }).strict().optional(), events: z.object({ subscriptions: z.array(moduleEventTopicSchema).max(20).default([]), publications: z.array(moduleEventTopicSchema).max(20).default([]) }).strict().optional() }).strict().default({ views: [], navigation: [], settings: [] })
+  contributions: z.object({ views: z.array(view).max(20).default([]), navigation: z.array(z.object({ id: localId, title: text(120), view: localId, icon: icon.optional(), order: z.number().int().min(-1000).max(1000).optional() }).strict()).max(20).default([]), settings: z.array(settings).max(20).default([]), referenceTypes: z.array(z.object({ id: localId, title: text(120), snapshotTool: capabilityName.optional(), openView: localId.optional(), usage: z.enum(['context', 'instructions']).optional() }).strict()).max(20).optional(), documentSources: z.array(documentSource).max(16).optional(), documentHandlers: z.array(documentHandler).max(16).optional(), memory: z.object({ retrieveTool: capabilityName }).strict().optional(), events: z.object({ subscriptions: z.array(moduleEventTopicSchema).max(20).default([]), publications: z.array(moduleEventTopicSchema).max(20).default([]) }).strict().optional() }).strict().default({ views: [], navigation: [], settings: [] })
 }).strict();
 
 export interface ModuleDiscoveryOptions {
@@ -130,6 +133,20 @@ function validateContributions(manifest: ModuleManifest): void {
       if (Object.keys(locale[kind] ?? {}).some(id => !manifest.contributions[kind]?.some(item => item.id === id))) throw new Error('Der Sprachkatalog verweist auf einen unbekannten Moduleintrag.');
     }
     if (Object.keys(locale.tools ?? {}).some(name => !manifest.capabilities.includes(name))) throw new Error('Der Sprachkatalog verweist auf eine unbekannte Modulfunktion.');
+  }
+  const sources = manifest.contributions.documentSources ?? [], handlers = manifest.contributions.documentHandlers ?? [];
+  const types = manifest.contributions.referenceTypes ?? [];
+  const formats = handlers.flatMap(handler => handler.mediaTypes);
+  if (new Set(sources.map(source => source.referenceType)).size !== sources.length || new Set(formats).size !== formats.length) throw new Error('Doppelte Dokumentzuordnung.');
+  for (const contribution of [...sources, ...handlers]) {
+    const reference = types.find(type => type.id === contribution.referenceType);
+    if (!reference || reference.usage === 'instructions' || ('mediaTypes' in contribution && !reference.openView)) throw new Error('Dokumente benötigen einen eigenen Kontext-Referenztyp. Leser benötigen ein Ansichtsfenster.');
+    if (manifest.runtime.type === 'process') {
+      const hook = 'mediaTypes' in contribution ? contribution.acceptTool : contribution.resolveTool;
+      const tool = manifest.tools?.find(item => item.name === hook);
+      if (!tool || tool.confirmation) throw new Error('Der Dokumentbeitrag benötigt eine eigene deklarierte Übergabefunktion.');
+      if ('mediaTypes' in contribution && !reference.snapshotTool) throw new Error('Dokumentleser benötigen eine Snapshot-Funktion.');
+    }
   }
   const events = manifest.contributions.events;
   if (events) {

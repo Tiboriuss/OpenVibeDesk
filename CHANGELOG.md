@@ -2,6 +2,14 @@
 
 [Repository overview](README.md) · [Documentation](docs/README.md) · [Installer and update guide](docs/releases.md)
 
+## v0.1.16 — 1 December 2026
+
+Open a supplier quote from a mail attachment or from Files, ask the Assistant about a price, and follow the answer's citation to the exact PDF page. The PDF reader is bundled and can be turned off in **Settings → Modules**. [Reading and referencing PDFs](docs/pdf.md)
+
+- **PDF sources in Chat.** Drag a file or an individual attachment into Chat, or ask about the attachment of a referenced email. The Assistant searches embedded text and reads individual pages on demand. Saved links reopen the cited version after restarting OVD, provided the original is still accessible. Image-only scans can be viewed; answering questions from them requires a text layer.
+- **OVD-Bar.** Open **… → Settings** for workspace preferences. The same menu lists launchers that no longer fit, in your saved order. Activity notices identify the module, including modules without a launcher. An update reminder on **…** leads to **Updates** via **Settings**. Cancelling a quit keeps the bar available. [OVD-Bar guide](docs/ovd-bar.md)
+- **Module authors.** Host API revision 5 adds document sources and readers. A company module can hand an invoice to the bundled reader or contribute a reader for another media type. Existing chat reference and page-link contracts handle the return trip. [Document handoff](CONTRIBUTING.md#document-handoff)
+
 ## v0.1.15 — 1 December 2026
 
 Mail and Notes search results in Chat now open the exact message or note, including after an app restart. Saved answers keep their original result identities even when two items have the same title.

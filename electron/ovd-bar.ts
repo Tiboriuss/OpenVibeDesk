@@ -1,11 +1,14 @@
-import { BrowserWindow, Menu, screen, type Display, type MenuItemConstructorOptions, type Rectangle } from 'electron';
+import { app, BrowserWindow, Menu, nativeImage, nativeTheme, screen, type Display, type MenuItemConstructorOptions, type Rectangle } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { UiLocale } from '../shared/locale';
 import { nativeText } from './native-locale';
 import type { Settings } from '../shared/model';
-import { resolveBarSettings } from '../shared/ovd-bar';
+import type { ModuleAttention } from '../shared/module-attention';
+import { appUpdateText } from '../shared/app-update-copy';
+import { orderNavigationEntries, type NavigationEntry } from '../shared/navigation';
+import { barEntryNotices, barNoticeText, matchesBarMenuSelection, resolveBarSettings, type BarMenuSelection } from '../shared/ovd-bar';
 import { barDimensions } from '../shared/ovd-bar-layout';
 import { fitWindowBounds } from './window-layout';
 
@@ -15,12 +18,31 @@ export type BarPresentation = { collapsed: boolean; error?: string };
 type Options = {
   dataDirectory: string;
   settings(): Settings;
-  navigationCount(): number;
+  navigationEntries(): NavigationEntry[];
   getLocale(): UiLocale;
   saveSettings(patch: Partial<Settings>, isCurrent?: () => boolean): Promise<void>;
-  openSettings(): Promise<void>;
+  menuStatus(entries: NavigationEntry[]): { notices: ModuleAttention[]; notice: string; updateAvailable: boolean };
+  openSettings(category?: 'dock' | 'updates'): Promise<void>;
   quit(): Promise<unknown>;
 };
+
+// Only bundled artwork reaches the native menu, including for third-party entries.
+const barMenuIcons = new Set(['mail', 'file', 'folder', 'chat', 'settings', 'calendar', 'grid', 'sessions']);
+const menuImages = new Map<string, Electron.NativeImage>();
+function menuIcon(entry: Pick<NavigationEntry, 'id' | 'icon'>) {
+  const name = barMenuIcons.has(entry.icon) ? entry.icon : 'package';
+  const appearance = process.platform !== 'darwin' && nativeTheme.shouldUseDarkColors ? 'dark' : '';
+  const file = entry.id === 'assistant' ? path.join(app.getAppPath(), 'assets', 'brand', 'app-icon.png')
+    : path.join(app.getAppPath(), 'dist', 'menu-icons', appearance, name + '.png');
+  const cached = menuImages.get(file);
+  if (cached) return cached;
+  const source = nativeImage.createFromPath(file);
+  const icon = source.resize({ width: 16, height: 16 });
+  icon.addRepresentation({ scaleFactor: 2, buffer: source.resize({ width: 32, height: 32 }).toPNG() });
+  if (process.platform === 'darwin' && entry.id !== 'assistant') icon.setTemplateImage(true);
+  menuImages.set(file, icon);
+  return icon;
+}
 
 /** The renderer owns appearance; the host owns bounds, display recovery and lifecycle. */
 export class OvdBarController {
@@ -73,7 +95,7 @@ export class OvdBarController {
     signal?.throwIfAborted();
     if (this.disposed || this.window.isDestroyed()) throw new Error('Die OVD-Bar ist nicht verfügbar.');
     const settings = resolveBarSettings(this.options.settings());
-    const requested = { ...barDimensions(this.options.navigationCount(), settings.barSize, settings.barOrientation), x: input.x, y: input.y };
+    const requested = { ...barDimensions(this.options.navigationEntries().length, settings.barSize, settings.barOrientation), x: input.x, y: input.y };
     const display = input.displayId === undefined ? screen.getDisplayMatching(requested) : screen.getAllDisplays().find(item => item.id === input.displayId);
     if (!display) throw new Error('Dieser Bildschirm ist nicht mehr verfügbar. Bitte bar.get erneut abfragen.');
     const area = display.workArea, leadingInset = Math.max(8, settings.barSize / 2 - 8), vertical = settings.barOrientation === 'vertical';
@@ -112,7 +134,7 @@ export class OvdBarController {
     if (!settings.barAutoHide && this.collapsed) { this.collapsed = false; this.publish(); }
     const display = this.display(), area = display.workArea;
     const vertical = settings.barOrientation === 'vertical';
-    const requested = barDimensions(this.options.navigationCount(), settings.barSize, settings.barOrientation);
+    const requested = barDimensions(this.options.navigationEntries().length, settings.barSize, settings.barOrientation);
     // Keep the collapsed handle centered on the full bar's grip, including at
     // the leading screen edge. Revealing must not put a module under its pointer.
     const leadingInset = Math.max(8, settings.barSize / 2 - 8);
@@ -214,19 +236,33 @@ export class OvdBarController {
       this.error = undefined; this.publish();
     } catch (error) { this.error = error instanceof Error ? error.message : 'Die OVD-Bar-Position konnte nicht gespeichert werden.'; this.publish(); if (strict) throw error; }
   }
-  async showMenu(): Promise<void> {
+  async showMenu(clippedEntryIds: string[]): Promise<BarMenuSelection | undefined> {
     if (this.menuOpen || this.window.isDestroyed()) return;
-    this.menuOpen = true; this.reveal();
     const settings = resolveBarSettings(this.options.settings());
     const locale = this.options.getLocale();
     const text = nativeText[locale];
     const currentPercent = (value: number) => new Intl.NumberFormat(locale, { style: 'percent' }).format(value) + ` (${text.current})`;
+    const clipped = new Set(clippedEntryIds);
+    const navigation = orderNavigationEntries(this.options.navigationEntries(), this.options.settings().navigationOrder);
+    const entries = navigation.filter(entry => clipped.has(entry.id));
+    let selection: BarMenuSelection | undefined;
     let selected: (() => Promise<unknown>) | undefined;
     const change = (patch: Partial<Settings>) => () => { selected = () => this.options.saveSettings(patch); };
     const positions = [['free', text.free], ['left', text.left], ['right', text.right], ['top', text.top], ['bottom', text.bottom]] as const;
+    const { notices, notice, updateAvailable } = this.options.menuStatus(navigation);
     const template: MenuItemConstructorOptions[] = [
-      { label: text.customizeBar, click: () => { selected = this.options.openSettings; } },
+      ...entries.map(entry => {
+        const noticeIds = barEntryNotices(entry, navigation, notices).map(item => item.id);
+        const label = noticeIds.length ? `${entry.title} · ${barNoticeText[locale].notices(noticeIds.length)}` : entry.title;
+        return { label: process.platform === 'darwin' ? label : label.replaceAll('&', '&&'), icon: menuIcon(entry),
+          click: () => { selection = { id: entry.id, title: entry.title, view: entry.view, noticeIds }; } };
+      }),
+      ...(entries.length ? [{ type: 'separator' as const }] : []),
+      { label: updateAvailable ? `${text.settings} · ${appUpdateText[locale].available}` : text.settings,
+        icon: menuIcon({ id: 'settings', icon: 'settings' }), click: () => { selected = () => this.options.openSettings(updateAvailable ? 'updates' : undefined); } },
+      { label: text.customizeBar, click: () => { selected = () => this.options.openSettings('dock'); } },
       { type: 'separator' },
+      ...(notice ? [{ label: process.platform === 'darwin' ? notice : notice.replaceAll('&', '&&'), enabled: false }, { type: 'separator' as const }] : []),
       { label: text.orientation, submenu: [
         { label: text.vertical, type: 'radio', checked: settings.barOrientation === 'vertical', click: change({ barOrientation: 'vertical' }) },
         { label: text.horizontal, type: 'radio', checked: settings.barOrientation === 'horizontal', click: change({ barOrientation: 'horizontal' }) }
@@ -245,9 +281,12 @@ export class OvdBarController {
       { type: 'separator' },
       { label: text.appQuit, click: () => { selected = this.options.quit; } }
     ];
+    this.menuOpen = true;
     try {
       await new Promise<void>(resolve => Menu.buildFromTemplate(template).popup({ window: this.window, callback: resolve }));
       if (selected) await selected();
+      const choice = selection;
+      if (choice && !this.disposed && this.options.navigationEntries().some(entry => matchesBarMenuSelection(entry, choice))) return choice;
     } finally { this.menuOpen = false; this.scheduleHide(); }
   }
   async flush(): Promise<void> {

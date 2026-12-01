@@ -383,9 +383,9 @@ The target baseline includes:
 - Choose a download location.
 - Explain download failures and missing local files.
 
-Image and PDF previews are useful later additions. Never blindly trust a filename or claimed media type.
+**Reading attachments.** Mail can download an attachment or hand it to an enabled reader. The bundled [PDF reader](pdf.md) opens an individual PDF and provides page citations when the Assistant reads it. Drag the attachment into Chat to reference that file. Drag the message row to reference the email.
 
-**Current implementation:** attachment downloads, multiple draft attachments, removal and file selection are available. The optional [Files module](../modules/ovd-files/) can attach a selected file to the active draft. Dragging a Mail or Files entry into Chat creates a reference; it does not implement dragging arbitrary files into the draft editor. Compose-file drop support and image/PDF previews remain target features.
+**Composing.** Drafts support file selection, multiple attachments and removal. The optional [Files module](../modules/ovd-files/) can attach a selected file to the active draft. Dropping files directly into the draft editor and previewing image attachments remain planned.
 
 ## 10. Synchronization and offline behavior
 

@@ -4,9 +4,13 @@
 
 The **OVD-Bar** is OVD's compact floating launcher for the Assistant, modules and Settings. It replaces the former sidebar/Dock presentation. Module navigation and attention signals still use the existing generic Host contracts.
 
+Choose **… → Settings** to open workspace settings. When an app update is waiting, the **…** button shows a dot and **Settings** opens the **Updates** category.
+
 ## Adjust the bar
 
 Open the bar's **…** menu and choose **Customize OVD-Bar…**, or use **Settings → OVD-Bar**. Right-click and Shift+F10 open the same menu.
+
+When space is tight, the menu starts with the entries that are partly or fully out of view, in your saved order. A module with a pending notice shows its count beside the entry. Choose an entry to open its usual window. Scrolling the bar changes which entries appear in the menu. Opening the context menu on the collapsed handle lists all entries.
 
 | Control | Behavior |
 | --- | --- |
@@ -16,11 +20,15 @@ Open the bar's **…** menu and choose **Customize OVD-Bar…**, or use **Settin
 | Opacity | Background opacity from 70% to 100%, default 96%. Icons and focus indicators remain opaque. |
 | Keep in front | Keeps the OVD-Bar above ordinary windows. Enabled by default. To pin Chat separately, use the Assistant title bar or **Settings → Appearance → Keep Assistant on top**. [Window pin](settings-design.md#assistant-window-pin) |
 | Collapse when idle | Optional; off by default. After 800ms without hover, focus or an open menu, the bar becomes a small reachable launcher. Hover or keyboard focus expands it; activating the launcher focuses its controls. |
-| Items and order | Move the actual available entries with Up/Down controls. Disabled modules retain their saved position for reactivation. |
+| Items and order | Move launcher entries with the Up/Down controls. Settings stays in the **…** menu. Disabled modules retain their saved position for reactivation. |
 
 The menu also offers common size, placement and background presets, and **Quit OpenVibeDesk** through the existing quit/save checks. Settings retain compact groups and searchable terms including “sidebar,” “dock,” “transparency” and “orientation.” Sliders commit at the end of pointer/keyboard adjustment or on blur; other controls save immediately. A failed settings save retains the edited value with a retry action. The reset action restores bar appearance/behavior defaults; entry order has its own reset.
 
+Closing the bar window also starts the normal quit checks. If you go back to an unsaved edit or an operation is still running, the bar stays available.
+
 The bar opens without taking focus from the current application. Its size is limited to the display work area. With many modules, only the navigation strip scrolls; the grip and menu stay reachable. Horizontal bars also accept vertical-wheel scrolling. Tab enters the toolbar; arrow keys follow its orientation, and Home/End reach the first entry/menu. The optional attention animation respects reduced motion. Where the renderer exposes reduced transparency or forced colors, those preferences override the decorative surface treatment.
+
+The collapsed bar’s tooltip and accessible name include the number of pending notices and their source modules. It names up to three modules and gives a count for any others. Module names follow the interface language when the module provides a translation. When a module has no launcher of its own, **…** carries its notice and the menu names the source.
 
 ## Assistant control
 
@@ -53,7 +61,9 @@ The Host controller owns geometry, collapse and verified-window IPC. The rendere
 
 ## Verification scope
 
-Verified on **11 November 2026**.
+**1 December 2026, development build on macOS.** After closing the bar with unsaved Settings, cancelling kept the same bar usable. A separate busy Settings case kept the windows open, and confirming discard let OVD quit. In an isolated profile, selecting a clipped Notes entry opened the installed module. A second notice arrived while the menu was open and remained visible to the Assistant after selection.
+
+**11 November 2026, initial bar verification.**
 
 Isolated Electron profiles with synthetic modules and a local provider exercised legacy defaults, native layout, size/opacity, real Settings controls, failed-save retry, overlapping edits, keyboard navigation, attention acknowledgement and a 40-entry overflow. A 350px Settings viewport retained all controls. Position checks covered drag/settings races, simulated display changes, unreadable-file preservation and fresh-process restoration. Actual Assistant requests discovered and invoked settings changes and `bar.get`/`bar.move`; the saved free position survived restart.
 

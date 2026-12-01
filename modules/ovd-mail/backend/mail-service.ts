@@ -4,6 +4,7 @@ import { ImapFlow, type MessageAddressObject, type MessageStructureObject, type 
 import { simpleParser } from 'mailparser';
 import { localCredentialEntry } from '../../../electron/credential-store';
 import { z } from 'zod';
+import { documentMediaType } from '../../../shared/document-media-type';
 import type { ImapPageCursor } from '../../../shared/mail';
 import { mailTextPageRequestSchema, type MailTextPage, type MailTextPageRequest } from '../../../shared/mail-content';
 import { MailContentError, MailTextCache, SharedMailReads, spoolMailText, type MailTextSpool } from './mail-content-store';
@@ -19,7 +20,7 @@ export type MailAccountInput = MailAccountConfig & { password?: string };
 export type ImapFolder = { path: string; name: string; delimiter: string; specialUse?: string; selectable: boolean };
 export type ImapMessage = {
   uid: number; uidValidity: string; from: string; to: string; subject: string; date: string; receivedAt?: string;
-  bodyText: string; attachments: { name: string; size: number; part: string }[]; read: boolean;
+  bodyText: string; attachments: { name: string; size: number; part: string; mediaType?: string }[]; read: boolean;
   messageId?: string; inReplyTo?: string; references?: string[]; replyTo?: string; cc?: string;
   fromAddresses: string[]; replyToAddresses: string[]; toAddresses: string[]; ccAddresses: string[];
   bodyLoaded: boolean; truncated: boolean;
@@ -210,7 +211,12 @@ function messageParts(root: MessageStructureObject | undefined): Part[] {
 }
 
 function attachmentParts(root: MessageStructureObject | undefined): Part[] {
-  return messageParts(root).filter(part => part.disposition === 'attachment' || (!!part.name && part.disposition !== 'inline'));
+  return messageParts(root).filter(part => {
+    if (part.disposition === 'attachment') return true;
+    // Application parts can be standalone documents even with an inline disposition or without a filename.
+    if (part.type.startsWith('application/')) return true;
+    return !!part.name && part.disposition !== 'inline';
+  });
 }
 function addresses(value: MessageAddressObject[] | undefined): string[] {
   return (value ?? []).map(item => item.address?.trim() ?? '').filter(address => address && !/[\r\n]/.test(address)).slice(0, 100).map(address => address.slice(0, 320));
@@ -257,7 +263,7 @@ export async function mapImapMetadata(rows: readonly FetchMessageObject[], uidVa
       subject: (envelope?.subject ?? '(Kein Betreff)').slice(0, 1000), date: safeDate,
       ...(receivedAt ? { receivedAt } : {}),
       bodyText: '', bodyLoaded: false,
-      attachments: attachmentParts(row.bodyStructure).slice(0, 20).map(part => ({ name: part.name || 'Anhang', size: part.size, part: part.part })),
+      attachments: attachmentParts(row.bodyStructure).slice(0, 20).map(part => ({ name: part.name || 'Anhang', size: part.size, part: part.part, mediaType: documentMediaType(part.name, part.type) })),
       read: hasFlag(row.flags, '\\Seen'),
       ...(envelope?.messageId ? { messageId: envelope.messageId.slice(0, 500) } : {}),
       ...(envelope?.inReplyTo ? { inReplyTo: envelope.inReplyTo.slice(0, 500) } : {}),
@@ -566,7 +572,7 @@ async function fetchMessageBody(config: MailAccountConfig, rawPath: string, rawV
   }, signal);
 }
 
-export async function downloadImapAttachment(config: MailAccountConfig, rawPath: string, rawValidity: string, rawUid: number, rawPart: string): Promise<{ name: string; content: Buffer }> {
+export async function downloadImapAttachment(config: MailAccountConfig, rawPath: string, rawValidity: string, rawUid: number, rawPart: string, signal?: AbortSignal): Promise<{ name: string; content: Buffer }> {
   const identity = validateMessageIdentity(rawPath, rawValidity, rawUid);
   const part = partSchema.safeParse(rawPart);
   if (!part.success) throw new MailOperationError('Ungültiger Anhang.');
@@ -596,7 +602,7 @@ export async function downloadImapAttachment(config: MailAccountConfig, rawPath:
     const content = item.content ?? Buffer.alloc(0);
     if (content.length > ATTACHMENT_LIMIT) throw new MailOperationError('Der Anhang ist zu groß (höchstens 25 MB).');
     return { name: attachment.name || 'Anhang', content };
-  });
+  }, signal);
 }
 
 export async function setImapMessageRead(config: MailAccountConfig, rawPath: string, rawValidity: string, rawUid: number, read: boolean): Promise<void> {

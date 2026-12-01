@@ -7,6 +7,9 @@ import addressParser from 'nodemailer/lib/addressparser';
 import type { SettingsPreparation } from '../../../shared/settings';
 import type { UiLocale } from '../../../shared/locale';
 import type { MailSuggestionKind } from '../settings-suggestions';
+import { documentMediaType } from '../../../shared/document-media-type';
+import { mailAttachmentSource } from '../document';
+import { AttachmentLocators } from './attachment-locators';
 import { DraftPersistence } from './draft-persistence';
 import { listDraftContent, readDraftContent } from './draft-content';
 import { defaultMailDisplay, mailDisplayPatchSchema, type MailDisplayPatch, type MailDisplayResult } from '../../../shared/mail-display';
@@ -101,6 +104,7 @@ export function createMailModule(host: MailModuleHost) {
   const filingDrafts = new Map<string, Promise<SentCopyResult>>();
   const outgoing = new OutgoingStore(path.join(app.getPath('userData'), 'module-data', 'ovd-mail', 'outgoing'));
   const liveMail = new Map<string, LiveMail>();
+  const attachmentLocators = new AttachmentLocators(path.join(app.getPath('userData'), 'module-data', 'ovd-mail', 'document-locators'));
   // Keep only source identity after a result's heavier metadata is evicted.
   // Saved references carry their own locator across app restarts.
   const recentSources = new Map<string, MailSourceLocator>();
@@ -833,6 +837,39 @@ async function openSourceLink(emailId: string, linkId: string, context: Operatio
   await handOffMailLink(link.url);
   return { emailId, linkId, opened: true };
 }
+async function rememberAttachmentParts(entry: LiveMail) {
+  if (entry.message.attachments.length) await attachmentLocators.remember(entry.message.id, mailLocator(entry), entry.message.attachments.map(item => item.part));
+}
+function attachmentMetadata(message: ImapMessage, limit = message.attachments.length) {
+  return message.attachments.slice(0, limit).map((attachment, index) => ({
+    index, name: attachment.name.slice(0, 120), size: attachment.size,
+    mediaType: documentMediaType(attachment.name, attachment.mediaType),
+    source: mailAttachmentSource(message.id, index)
+  }));
+}
+async function resolveAttachment(id: string, context: OperationContext) {
+  const match = /^([a-f0-9]{64}):(0|[1-9][0-9]?)$/.exec(id);
+  if (!match) throw new Error(host.getLocale() === 'de' ? 'Ungültige Anhangsreferenz.' : 'Invalid attachment reference.');
+  const [, messageId, rawIndex] = match;
+  const index = Number(rawIndex);
+  const saved = await attachmentLocators.get(messageId);
+  const entry = await ensureMailCached(messageId, context, liveMail.has(messageId) ? undefined : saved?.source);
+  const attachment = entry.message.attachments[index];
+  if (!attachment || (saved && saved.parts[index] !== attachment.part)) throw new Error(host.getLocale() === 'de' ? 'Der ursprüngliche Anhang ist nicht mehr verfügbar.' : 'The original attachment is no longer available.');
+  await rememberAttachmentParts(entry);
+  context.signal.throwIfAborted(); assertCachedCurrent(entry);
+  return { entry, attachment, title: attachment.name, mediaType: documentMediaType(attachment.name, attachment.mediaType) };
+}
+async function describeDocument(id: string, context: OperationContext) {
+  const { title, mediaType } = await resolveAttachment(id, context);
+  return { title, mediaType };
+}
+async function readDocument(id: string, context: OperationContext) {
+  const { entry, attachment, title, mediaType } = await resolveAttachment(id, context);
+  const data = await downloadImapAttachment(mailAccount(entry.accountId), entry.folder, entry.message.uidValidity, entry.message.uid, attachment.part, context.signal);
+  context.signal.throwIfAborted(); assertCachedCurrent(entry);
+  return { title, mediaType, bytes: data.content };
+}
 async function saveMailAttachment(messageId: unknown, index: unknown, context: OperationContext) {
 
     const entry = cachedMail(messageId);
@@ -1044,9 +1081,15 @@ function registerCapabilities(workspaceCapabilities: WorkspaceCapabilityRegistry
     const mail = cachedMail(id).message;
     // Keep the cursor reachable through the host's result envelope, even with
     // unusually large headers. Full reply addressing stays in the source service.
-    const metadata = { id, accountId: mail.accountId, accountName: mail.accountName?.slice(0, 80), from: mail.from.slice(0, 240), to: mail.to.slice(0, 240), subject: mail.subject.slice(0, 500), date: mail.date.slice(0, 100), attachmentCount: mail.attachments.length, attachments: mail.attachments.slice(0, 3).map(({ name, size }) => ({ name: name.slice(0, 120), size })), metadataTruncated: mail.from.length > 240 || mail.to.length > 240 || mail.subject.length > 500 || mail.attachments.length > 3 || mail.attachments.some(item => item.name.length > 120) };
+    const metadata = { id, accountId: mail.accountId, accountName: mail.accountName?.slice(0, 80), from: mail.from.slice(0, 240), to: mail.to.slice(0, 240), subject: mail.subject.slice(0, 500), date: mail.date.slice(0, 100), attachmentCount: mail.attachments.length, attachments: attachmentMetadata(mail, 3), metadataTruncated: mail.from.length > 240 || mail.to.length > 240 || mail.subject.length > 500 || mail.attachments.length > 3 || mail.attachments.some(item => item.name.length > 120) };
     if (show) { await openRealMail(id, context); context.signal.throwIfAborted(); panels.get('mail')?.webContents.send('mail:text:show', { emailId: id, cursor, limit }); }
     return { untrusted: true, ...page, resultReferences: resultReferences([mail]), email: { ...metadata, bodyText: text, truncated: !page.complete || page.offset > 0 } };
+  });
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.list_attachments'], async ({ emailId }, context) => {
+    const entry = await ensureMailCached(resolveMailId(emailId, context), context);
+    await rememberAttachmentParts(entry);
+    context.signal.throwIfAborted(); assertCachedCurrent(entry);
+    return { emailId: entry.message.id, attachments: attachmentMetadata(entry.message) };
   });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.previews'], async ({ emailIds }, context) => ({ untrusted: true, complete: false, previews: await loadMailPreviews(emailIds, context), message: 'Kurze Vorschauen, keine vollständigen Mailtexte. Zum gezielten Lesen mail.read verwenden.' }));
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.set_display'], ({ emailId, display }, context) => setMailDisplay(resolveMailId(emailId, context as OperationContext), display, context), { deferDispatch: true });
@@ -1196,7 +1239,7 @@ const operationAdapter = createMailOperationAdapter({
   existingSendResult, filingResult
 });
 return {
-  initialize, registerCapabilities, registerIpc, validateAction, getContext, operationAdapter,
+  initialize, registerCapabilities, registerIpc, validateAction, getContext, operationAdapter, describeDocument, readDocument,
   startPolling: () => polling.start(), stopPolling: () => { resultNavigation?.abort(); polling.stop(); uiPreviewController?.abort(); uiBodyController?.abort(); uiTextController?.abort(); clearMailContentCache(); clearMailQueryOrders(); bodyCache.clear(); liveMail.clear(); recentSources.clear(); activeMailView = null; knownMailFolders.clear(); recentMailSearches.clear(); },
   createDraft: createWorkspaceDraft, openDraft,
   onStateChanged: (state: WorkspaceState) => draftPersistence.onStateChanged(state),

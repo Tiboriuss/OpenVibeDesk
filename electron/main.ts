@@ -42,9 +42,10 @@ import { agentSettingsSchema, normalizeAgentSettings } from '../shared/agent-set
 import { getExternalChatUrl } from '../shared/chat-links';
 import { getTimeContext, resolveTimeRange, resolveTimeDifference } from '../shared/time';
 import { evaluateCalculation } from '../shared/calculation';
-import { getNavigationEntries, mergeNavigationOrder, migrateNavigationOrder, orderNavigationEntries } from '../shared/navigation';
+import { getNavigationEntries, mergeNavigationOrder, migrateNavigationOrder, navigationIdSchema, orderNavigationEntries } from '../shared/navigation';
 import { MAX_MODULE_REFERENCES, moduleReferenceInputSchema, moduleReferenceSchema, moduleReferenceSummarySchema, type ModuleReference, type ModuleReferenceInput, type ModuleReferenceSummary, type ModuleResultTarget } from '../shared/references';
 import { characterEnd, readChatHistory } from './chat-history';
+import { ModuleDocuments } from './module-documents';
 import { ModuleHost } from './module-host';
 import { ModuleViewTargets } from './module-view-targets';
 import { ModuleViewCloseGuard } from './module-view-close';
@@ -62,6 +63,7 @@ import { ModuleReferenceRegistry, sameModuleReference } from './module-reference
 import { capabilitySchemas, WorkspaceCapabilityRegistry, type CapabilityContext } from './workspace-capabilities';
 import { fitWindowBounds } from './window-layout';
 import { OvdBarController } from './ovd-bar';
+import { barNoticeSummary, noticesWithoutBarEntry } from '../shared/ovd-bar';
 import { AgentContext } from './agent-context';
 import { SpeechController } from './speech-ipc';
 import { ContextBudgetError } from './provider-request';
@@ -142,6 +144,8 @@ let agentSettingsStatus: 'clean' | 'dirty' | 'busy' = 'clean';
 let mcpSettingsStatus: 'clean' | 'dirty' | 'busy' = 'clean';
 let mailModule: MailModule | undefined;
 let filesModule: FilesModule | undefined;
+let pdfModule: ReturnType<typeof import('../modules/ovd-pdf/backend').createPdfModule> | undefined;
+let documents: ModuleDocuments;
 let mcpModule: McpModule | undefined;
 let allowSettingsUnload = false;
 let chatBusy = false;
@@ -332,7 +336,7 @@ async function snapshotModuleReference(input: ModuleReferenceInput, sessionId: s
 }
 function canOpenModuleResultReference(moduleId: string, type: string): boolean {
   const view = moduleHost?.registry.getReferenceView(moduleId, type);
-  return !!view && (view.runtime === 'process' || !!moduleReferences.getOpener(moduleId, type));
+  return !!view && (view.runtime === 'process' || !!moduleReferences.getOpener(moduleId, type) || panelModules[view.viewId as WindowKind] !== moduleId);
 }
 async function openModuleResultReference(reference: ModuleResultTarget, context: CapabilityContext): Promise<void> {
   const { moduleId, type, id, locator } = reference;
@@ -344,9 +348,8 @@ async function openModuleResultReference(reference: ModuleResultTarget, context:
   await host.registry.verifyUnchanged(moduleId);
   context.signal.throwIfAborted();
   if (!current()) throw new Error(native().resultUnavailable);
-  if (view.runtime === 'host-adapter') {
-    const opener = moduleReferences.getOpener(moduleId, type);
-    if (!opener) throw new Error(native().resultUnavailable);
+  const opener = moduleReferences.getOpener(moduleId, type);
+  if (view.runtime === 'host-adapter' && opener) {
     await opener(target, context);
     return;
   }
@@ -356,7 +359,7 @@ async function openModuleResultReference(reference: ModuleResultTarget, context:
   if (!win || !current() || !await moduleViewTargets.show(win, view.viewId, target, context.signal)) throw new Error(native().resultUnavailable);
 }
 function referenceDraftSession(context: CapabilityContext): string {
-  const sessionId = context.origin === 'agent' ? context.sessionId : currentState.activeSessionId;
+  const sessionId = context.sessionId ?? (context.origin === 'ui' ? currentState.activeSessionId : undefined);
   if (!sessionId) throw new Error(chatText().chatMissing);
   return sessionId;
 }
@@ -584,11 +587,24 @@ async function openDock(): Promise<void> {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
   setupWindow(dock);
   ovdBar = new OvdBarController(dock, { getLocale: uiLocale, dataDirectory: app.getPath('userData'), settings: () => currentState.settings,
-    navigationCount: () => getNavigationEntries(moduleHost?.list() ?? []).length,
+    navigationEntries: () => getNavigationEntries(moduleHost?.list() ?? []),
     saveSettings: (patch, isCurrent) => changeSettings(patch, { origin: 'ui', owner: dock ?? undefined, signal: new AbortController().signal }, isCurrent),
-    openSettings: () => openSettingsCategory('dock'), quit: () => confirmQuit({ origin: 'ui', owner: dock ?? undefined, signal: new AbortController().signal }) });
+    menuStatus: entries => {
+      const notices = moduleHost?.listAttention() ?? [];
+      const unrepresented = noticesWithoutBarEntry(notices, entries);
+      const notice = unrepresented.length ? barNoticeSummary(unrepresented, moduleHost?.list() ?? [], uiLocale()) : '';
+      const update = appUpdates.status();
+      return { notices, notice, updateAvailable: !!update.update && !update.ignored };
+    },
+    openSettings: category => category ? openSettingsCategory(category) : openPanel('settings'),
+    quit: () => confirmQuit({ origin: 'ui', owner: dock ?? undefined, signal: new AbortController().signal }) });
   await ovdBar.initialize();
-  dock.on('closed', () => { dock = null; ovdBar = undefined; app.quit(); });
+  dock.on('close', event => {
+    if (readyToQuit) return;
+    event.preventDefault();
+    if (!quitting) app.quit();
+  });
+  dock.on('closed', () => { dock = null; ovdBar = undefined; });
   await dock.loadFile(path.join(__dirname, '../../dist/index.html'), { query: { view: 'dock' } });
   dock.showInactive();
 }
@@ -938,6 +954,7 @@ function registerWorkspaceCapabilities(): void {
     await openModuleResultReference(result, context);
     return { opened: true };
   });
+  workspaceCapabilities.register('documents.resolve', async (source, context) => ({ reference: await documents.resolve(source, context) }));
   workspaceCapabilities.register('chats.attach_reference', async (reference, context) => {
     const { sessionId } = await attachModuleReference(reference, context);
     return { selected: true, sessionId, reference, sent: false };
@@ -1010,12 +1027,12 @@ function registerWorkspaceCapabilities(): void {
   workspaceCapabilities.register('diagnostics.export', (_args, context) => exportDiagnosticLogs(context));
   workspaceCapabilities.register('diagnostics.clear', (_args, context) => clearDiagnosticLogs(context));
   workspaceCapabilities.register('navigation.get', ({ offset = 0, limit = 50 }) => {
-    const entries = orderNavigationEntries(getNavigationEntries(moduleHost?.list() ?? [], false, uiLocale()), currentState.settings.navigationOrder);
+    const entries = orderNavigationEntries(getNavigationEntries(moduleHost?.list() ?? []), currentState.settings.navigationOrder);
     const hasMore = offset + limit < entries.length;
     return { entries: entries.slice(offset, offset + limit).map(({ id, title, moduleId, moduleTitle }, index) => ({ id, title, moduleId, moduleTitle, position: offset + index + 1 })), total: entries.length, customOrder: !!currentState.settings.navigationOrder?.length, hasMore, ...(hasMore ? { nextOffset: offset + limit } : {}) };
   });
   workspaceCapabilities.register('navigation.move', ({ entryId, beforeId, afterId }) => queueSettingsWrite(async () => {
-    const entries = orderNavigationEntries(getNavigationEntries(moduleHost?.list() ?? [], false, uiLocale()), currentState.settings.navigationOrder);
+    const entries = orderNavigationEntries(getNavigationEntries(moduleHost?.list() ?? []), currentState.settings.navigationOrder);
     const target = beforeId ?? afterId!;
     if (!entries.some(item => item.id === entryId) || !entries.some(item => item.id === target)) throw new Error('Diese Navigationseinträge sind nicht verfügbar. Bitte die Seitenleiste neu abfragen.');
     if (entryId === target) throw new Error('Ein Eintrag kann nicht relativ zu sich selbst verschoben werden.');
@@ -1449,6 +1466,7 @@ async function initializeMailModule(): Promise<void> {
   module.registerCapabilities(workspaceCapabilities);
   module.registerIpc();
   moduleHost!.registerOperationAdapter('ovd-mail', module.operationAdapter);
+  documents.registerSource('ovd-mail', 'attachment', module);
   moduleReferences.registerOpener('ovd-mail', 'email', (reference, context) => module.openResultReference(reference, context));
   mailModule = module;
   module.startPolling();
@@ -1460,14 +1478,32 @@ function requireFilesModule(): FilesModule {
 async function initializeFilesModule(): Promise<void> {
   if (filesModule) { filesModule.activate(); return; }
   const { createFilesModule } = await import('../modules/ovd-files/backend');
-  const module = createFilesModule({ dataRoot: path.join(app.getPath('userData'), 'module-data', 'ovd-files'), panels, openPanel, operationOwner, uiOperationContext, selectedLocalFiles, reference: async (input, context) => (await attachModuleReference(input, context)).summary,
+  const module = createFilesModule({ dataRoot: path.join(app.getPath('userData'), 'module-data', 'ovd-files'), panels, openPanel, operationOwner, uiOperationContext, selectedLocalFiles, reference: async (input, context) => (await attachModuleReference(await documents.resolve(input, context, true), context)).summary,
     verifySender: event => { requireFilesModule(); verifySender(event); }, verifyPanel: (event, kinds) => { requireFilesModule(); verifyPanel(event, kinds); } });
   await module.initialize();
   module.registerCapabilities(workspaceCapabilities);
   module.registerIpc();
   moduleHost!.registerOperationAdapter('ovd-files', module.operationAdapter);
+  documents.registerSource('ovd-files', 'file', module);
   moduleReferences.register('ovd-files', 'file', { summary: (id, context) => module.getReference(id, context), snapshot: (id, context) => module.snapshotReference(id, context) });
   filesModule = module;
+}
+async function initializePdfModule(): Promise<void> {
+  if (pdfModule) { pdfModule.activate(); return; }
+  const { createPdfModule } = await import('../modules/ovd-pdf/backend');
+  const reader = createPdfModule({ dataRoot: path.join(app.getPath('userData'), 'module-data', 'ovd-pdf'),
+    readDocument: (source, context) => documents.read(source, context), openResult: openModuleResultReference, locale: uiLocale });
+  await reader.initialize();
+  reader.registerCapabilities(workspaceCapabilities);
+  moduleHost!.registerOperationAdapter('ovd-pdf', reader.operationAdapter);
+  documents.registerHandler('ovd-pdf', 'document', reader.accept);
+  reader.registerIpc(event => {
+    verifySender(event);
+    if (!moduleHost?.isReady('ovd-pdf') || moduleWindows.get('ovd-pdf:pdf')?.window.webContents !== event.sender) throw new Error(native().resultUnavailable);
+    return uiOperationContext(event);
+  });
+  for (const type of ['document', 'page']) moduleReferences.register('ovd-pdf', type, { summary: reader.getReference, snapshot: reader.snapshotReference });
+  pdfModule = reader;
 }
 function requireMcpModule(): McpModule {
   if (!mcpModule || !moduleHost?.isReady('ovd-mcp')) throw new Error('Das MCP-Modul ist nicht verfügbar. Bitte unter Einstellungen → Module aktivieren.');
@@ -1579,7 +1615,7 @@ async function openSettingsCategory(category?: string, search?: string, sectionI
 async function openNativeModuleView(moduleId: string, viewId: string): Promise<void> {
   if (panelModules[viewId as WindowKind] === moduleId) return openPanel(viewId as WindowKind);
   const view = moduleHost?.getModule(moduleId)?.manifest?.contributions.views.find(item => item.id === viewId);
-  if (!view?.entry) throw new Error('Diese Modulansicht ist nicht verfügbar.');
+  if (!view?.entry && !(view?.renderer && moduleHost?.getModule(moduleId)?.source === 'builtin')) throw new Error('Diese Modulansicht ist nicht verfügbar.');
   const key = `${moduleId}:${viewId}`, existing = moduleWindows.get(key)?.window;
   if (existing && !existing.isDestroyed()) { if (existing.isMinimized()) existing.restore(); existing.show(); existing.focus(); return; }
   const area = screen.getPrimaryDisplay().workArea;
@@ -1608,7 +1644,7 @@ async function initializeModules(): Promise<void> {
     operationHostFingerprint: hostOperationFingerprint,
     agentExecutionAllowed: () => currentState.ai?.workspaceTools !== false,
     packageCommitted: (id, fingerprint) => moduleRepositories?.isPackageCommitted(id, fingerprint) ?? false,
-    activateBuiltin: async id => { if (id === 'ovd-mail') await initializeMailModule(); if (id === 'ovd-files') await initializeFilesModule(); if (id === 'ovd-mcp') await initializeMcpModule(); },
+    activateBuiltin: async id => { if (id === 'ovd-mail') await initializeMailModule(); if (id === 'ovd-files') await initializeFilesModule(); if (id === 'ovd-mcp') await initializeMcpModule(); if (id === 'ovd-pdf') await initializePdfModule(); },
     beforeDisable: async id => {
       if (id === 'ovd-mail') await mailModule?.flushDrafts();
       if (id === 'ovd-mail' && mailModule?.getSendingCount()) throw new Error('Bitte warte, bis der laufende Mailversand oder die Gesendet-Ablage abgeschlossen ist.');
@@ -1619,6 +1655,7 @@ async function initializeModules(): Promise<void> {
     afterDisable: async id => {
       if (id === 'ovd-mail') mailModule?.stopPolling();
       if (id === 'ovd-files') filesModule?.deactivate();
+      if (id === 'ovd-pdf') pdfModule?.deactivate();
       if (id === 'ovd-mcp') { await mcpModule?.deactivate(); mcpSettingsStatus = 'clean'; }
       for (const [kind, moduleId] of Object.entries(panelModules)) if (moduleId === id) panels.get(kind as WindowKind)?.close();
       for (const item of moduleWindows.values()) if (item.moduleId === id) {
@@ -1633,8 +1670,9 @@ async function initializeModules(): Promise<void> {
     getInstalled: id => moduleHost!.registry.getRuntimeRecord(id), installPackage: (input, signal) => moduleHost!.installPackage(input, signal),
     changed: () => { const win = panels.get('settings'); if (win && !win.isDestroyed()) win.webContents.send('modules:repositories:changed'); } });
   await moduleRepositories.initialize();
+  documents = new ModuleDocuments(moduleHost, path.join(userData, 'module-data'), uiLocale);
   await moduleHost.initialize();
-  const coreReads = new Set(['workspace.save_status', 'context.get', 'time.now', 'time.resolve_range', 'time.difference', 'math.calculate', 'windows.list', 'bar.get', 'chats.list', 'chats.read', 'chats.read_draft', 'settings.get', 'updates.status', 'updates.check', 'diagnostics.status', 'navigation.get', 'modules.list', 'modules.events_status', 'modules.attention', 'modules.repositories_list', 'modules.repository_catalog', 'settings.agent_get', 'settings.speech_get', 'settings.ai_get', 'settings.ai_models', 'operations.get_run', 'operations.read_result', 'operations.reconcile']);
+  const coreReads = new Set(['documents.resolve', 'workspace.save_status', 'context.get', 'time.now', 'time.resolve_range', 'time.difference', 'math.calculate', 'windows.list', 'bar.get', 'chats.list', 'chats.read', 'chats.read_draft', 'settings.get', 'updates.status', 'updates.check', 'diagnostics.status', 'navigation.get', 'modules.list', 'modules.events_status', 'modules.attention', 'modules.repositories_list', 'modules.repository_catalog', 'settings.agent_get', 'settings.speech_get', 'settings.ai_get', 'settings.ai_models', 'operations.get_run', 'operations.read_result', 'operations.reconcile']);
   moduleHost.registerOperationAdapter('ovd-assistant', { prepare(action, args, context) {
     if (coreReads.has(action)) return { args, effect: 'read' };
     if (action === 'chats.attach_reference') {
@@ -1686,12 +1724,30 @@ async function initializeModules(): Promise<void> {
     verifySender(event);
     if (typeof moduleId !== 'string' || typeof viewId !== 'string') return;
     const win = moduleWindows.get(`${moduleId}:${viewId}`)?.window;
-    if (win?.webContents === event.sender && allowedModuleDocument(win, moduleId, viewId)) return moduleViewTargets.take(win, moduleId, viewId);
+    if (win?.webContents !== event.sender || !moduleHost?.isReady(moduleId) || !moduleEdits.acceptingDocument(win, moduleId, viewId)) return;
+    return moduleViewTargets.take(win, moduleId, viewId);
   });
   ipcMain.on('modules:view:target-result', (event, requestId: unknown, opened: unknown) => {
     if (event.senderFrame !== event.sender.mainFrame || typeof requestId !== 'string' || typeof opened !== 'boolean') return;
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win) moduleViewTargets.acknowledge(win, requestId, opened);
+  });
+  function sourceFromWindow(event: Electron.IpcMainInvokeEvent, raw: unknown, fromChat = false) {
+    verifySender(event);
+    const input = moduleReferenceInputSchema.parse(raw);
+    const panel = [...panels].some(([kind, win]) => win.webContents === event.sender && panelModules[kind] === input.moduleId);
+    const external = [...moduleWindows.values()].some(item => item.window.webContents === event.sender && item.moduleId === input.moduleId);
+    if (!panel && !external && !(fromChat && panels.get('chat')?.webContents === event.sender)) throw new Error('Invalid document source window.');
+    return input;
+  }
+  ipcMain.handle('documents:resolve', (event, raw: unknown) => documents.resolve(sourceFromWindow(event, raw, true), uiOperationContext(event)));
+  ipcMain.handle('documents:open', async (event, raw: unknown) => {
+    const source = sourceFromWindow(event, raw), context = uiOperationContext(event);
+    await openModuleResultReference(await documents.resolve(source, context), context);
+  });
+  ipcMain.handle('documents:reference', async (event, raw: unknown) => {
+    const source = sourceFromWindow(event, raw), context = { ...uiOperationContext(event), sessionId: currentState.activeSessionId };
+    await attachModuleReference(await documents.resolve(source, context), context);
   });
   ipcMain.handle('modules:list', event => { verifySender(event); return moduleHost!.list(); });
   ipcMain.handle('modules:events:status', event => { verifyPanel(event, ['settings']); return moduleHost!.getEventStatus(); });
@@ -1769,7 +1825,10 @@ if (hasInstanceLock) app.whenReady().then(async () => {
   };
   ipcMain.handle('ovd-bar:presentation', event => { verifyBar(event); return ovdBar?.presentation() ?? { collapsed: false }; });
   ipcMain.handle('ovd-bar:reveal', event => { verifyBar(event); ovdBar?.reveal(true); });
-  ipcMain.handle('ovd-bar:menu', event => { verifyBar(event); return ovdBar?.showMenu(); });
+  ipcMain.handle('ovd-bar:menu', (event, raw: unknown = []) => {
+    verifyBar(event);
+    return ovdBar?.showMenu(navigationIdSchema.array().parse(raw));
+  });
   ipcMain.on('ovd-bar:interaction', (event, raw: unknown) => {
     if (!dock || dock.isDestroyed() || event.sender !== dock.webContents || event.senderFrame !== event.sender.mainFrame) return;
     const parsed = z.object({ hovered: z.boolean(), focused: z.boolean() }).strict().safeParse(raw);
@@ -1801,7 +1860,6 @@ if (hasInstanceLock) app.whenReady().then(async () => {
     verifyPanel(event, ['settings']);
     return openUpdateLink(updateVersionSchema.parse(rawVersion), z.enum(['release', 'installer']).parse(rawDestination));
   });
-  ipcMain.handle('updates:settings', event => { verifyBar(event); return openSettingsCategory('updates'); });
   ipcMain.handle('diagnostics:status', event => { verifyPanel(event, ['settings', 'chat']); return getDiagnosticsStatus(); });
   ipcMain.handle('diagnostics:update', (event, input: unknown) => { verifyPanel(event, ['settings', 'chat']); return updateDiagnosticSettings(input, uiOperationContext(event)); });
   ipcMain.handle('diagnostics:export', event => { verifyPanel(event, ['settings', 'chat']); return exportDiagnosticLogs(uiOperationContext(event)); });

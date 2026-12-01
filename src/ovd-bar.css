@@ -17,6 +17,7 @@ html:has(.ovd-bar),html:has(.ovd-bar) body,html:has(.ovd-bar) #root{background:t
 .ovd-bar-error{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:#ffbdc5;box-shadow:0 0 0 2px var(--ovd-navy,#222844)}
 .ovd-bar.is-collapsed{justify-content:center}
 .ovd-bar-reveal>.module-attention-dot{top:4px;right:3px}
+.ovd-bar-menu>.module-attention-dot{top:auto;bottom:5px;right:5px}
 @media(prefers-reduced-motion:reduce){.ovd-bar .ovd-bar-button{transition:none}}
 @media(prefers-reduced-transparency:reduce){.ovd-bar{background:var(--ovd-navy,#222844)}}
 @media(forced-colors:active){.ovd-bar{background:Canvas;color:CanvasText;border-color:CanvasText}.ovd-bar .ovd-bar-button{color:ButtonText}.ovd-bar .ovd-bar-button:focus-visible{outline-color:Highlight}.ovd-bar .module-attention-dot,.ovd-bar-error{background:Highlight;box-shadow:none}}

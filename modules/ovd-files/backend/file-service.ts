@@ -3,6 +3,9 @@ import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { z } from 'zod';
+import { MAX_DOCUMENT_BYTES } from '../../../shared/documents';
+import { documentMediaType } from '../../../shared/document-media-type';
+import { fileDocumentSource } from '../document';
 import { filesText } from '../files-locale';
 import { fileListRequestSchema, fileReadRequestSchema, type FileEntry, type FileListingPage, type FileListRequest, type FileReadRequest, type FileReadResult } from '../../../shared/files';
 
@@ -164,9 +167,11 @@ export class FilesService {
     const result: FileListingPage = { path: directory, root, ...(parent !== directory ? { parentPath: parent } : {}), entries: [], total: filtered.length, hasMore: false, complete: false, revision, observedAt: new Date().toISOString(), ...(skipped ? { warning: filesText.de.skippedEntries(skipped), skippedEntries: skipped } : {}) };
     let next = offset;
     for (; next < filtered.length && result.entries.length < (request.limit ?? 50); next++) {
-      const candidate = { ...result, entries: [...result.entries, filtered[next]], hasMore: true, nextCursor: makeCursor([1, 'list', revision, next + 1]) };
+      const entry = filtered[next];
+      const item = entry.isDirectory ? entry : { ...entry, document: { source: fileDocumentSource(entry.id), mediaType: documentMediaType(entry.name) } };
+      const candidate = { ...result, entries: [...result.entries, item], hasMore: true, nextCursor: makeCursor([1, 'list', revision, next + 1]) };
       if (JSON.stringify(candidate).length > PAGE_LIMIT) break;
-      result.entries.push(filtered[next]);
+      result.entries.push(item);
     }
     result.hasMore = next < filtered.length;
     result.complete = !result.hasMore;
@@ -177,6 +182,29 @@ export class FilesService {
     // actually returned to a consumer; saved references have their own index.
     for (const entry of result.entries) this.remember(entry.id, entry.path);
     return result;
+  }
+  async readDocument(id: string, signal: AbortSignal) {
+    const entry = await this.rememberReference(id, signal);
+    const handle = await fs.open(entry.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const before = await handle.stat();
+      if (!before.isFile() || before.size > MAX_DOCUMENT_BYTES) throw new Error('Document exceeds the reader size limit or is not a regular file.');
+      const bytes = Buffer.alloc(before.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        signal.throwIfAborted();
+        const { bytesRead } = await handle.read(bytes, offset, Math.min(256 * 1024, bytes.length - offset), offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      const canonical = await this.pathForId(id, signal);
+      const current = await fs.stat(canonical);
+      const after = await handle.stat();
+      if (offset !== bytes.length || stamp(current) !== stamp(before) || stamp(after) !== stamp(before) || after.ctimeMs !== before.ctimeMs) {
+        throw new Error('The file changed while opening it. Select the file again.');
+      }
+      return { title: entry.name, mediaType: documentMediaType(entry.name), bytes };
+    } finally { await handle.close(); }
   }
   async read(rawRequest: FileReadRequest, signal?: AbortSignal): Promise<FileReadResult> {
     const request = fileReadRequestSchema.parse(rawRequest), canonical = await this.pathForId(request.id, signal);
@@ -206,7 +234,7 @@ export class FilesService {
         catch { reasonCode = 'unsupportedEncoding'; }
       }
       const revision = digest(`${canonical}\0${stamp(stat)}\0${bytes ? digest(bytes) : ''}`);
-      const base: FileReadResult = { id: request.id, name, path: canonical, size: stat.size, modifiedAt: stat.mtime.toISOString(), readable: text !== undefined && !reasonCode, format: text !== undefined && !reasonCode ? 'text' : 'metadata_only', textOffset: 0, textEnd: 0, textLength: text?.length ?? 0, revision, hasMore: false, complete: true, observedAt: new Date().toISOString() };
+      const base: FileReadResult = { id: request.id, document: { source: fileDocumentSource(request.id), mediaType: documentMediaType(name) }, name, path: canonical, size: stat.size, modifiedAt: stat.mtime.toISOString(), readable: text !== undefined && !reasonCode, format: text !== undefined && !reasonCode ? 'text' : 'metadata_only', textOffset: 0, textEnd: 0, textLength: text?.length ?? 0, revision, hasMore: false, complete: true, observedAt: new Date().toISOString() };
       if (reasonCode || text === undefined) {
         if (request.cursor) throw new Error('Die Datei ist nicht mehr als Text lesbar. Bitte ohne Cursor erneut beginnen.');
         return { ...base, ...(reasonCode ? { reasonCode, reason: filesText.de[reasonCode] } : {}) };

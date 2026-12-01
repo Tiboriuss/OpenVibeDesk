@@ -7,6 +7,7 @@ import type { OperationActionSummary, OperationRunSummary } from '../shared/oper
 import type { ChatGptStatus } from '../shared/chatgpt';
 import { deriveMemoryPresentation, normalizeMemoryRecallSnapshot, type MemoryRecallSnapshot } from '../shared/module-memory';
 import { SESSION_DRAG_PREFIX, SESSION_DRAG_TYPE } from './SessionsView';
+import { DOCUMENT_DRAG_TYPE, readDocumentDrag } from '../shared/documents';
 import { MAIL_DRAG_TYPE, readMailDrag } from './mail-reference';
 import { MODULE_REFERENCE_DRAG_TYPE, moduleReferenceKey, readModuleReferenceDrag, type ModuleReferenceInput, type ModuleReferenceSummary } from '../shared/references';
 import { messagePresentation, composerRecoveryText } from './chat-locale';
@@ -203,7 +204,7 @@ function hasOperationDetails(message: ChatMessage): boolean {
 
 export function ChatView({ state, prompt, setPrompt, emailReference, emailLoading, emailError, onEmailDrop, onRemoveEmail, references, referencesLoading, referenceError, onModuleReferenceDrop, onRemoveModuleReference, onCancelModuleReferences, sessionRef, setSessionRef, composerLocked, composerIssue, savedComposer, onResolveComposer, sending, error, tier, setTier, thinking, onSend, onStop, onNew, onSessions, onForkEdit, onReformulate, onContinue, onAgentSettings }: {
   state: RendererWorkspaceState; prompt: string; setPrompt(value: string): void; emailReference?: EmailReferenceSummary; emailLoading: boolean; emailError?: string; onEmailDrop(id: string): void; onRemoveEmail(): void;
-  references: ModuleReferenceSummary[]; referencesLoading: boolean; referenceError?: string; onModuleReferenceDrop(reference: ModuleReferenceInput): void; onRemoveModuleReference(reference: ModuleReferenceInput): void; onCancelModuleReferences(): void;
+  references: ModuleReferenceSummary[]; referencesLoading: boolean; referenceError?: string; onModuleReferenceDrop(reference: ModuleReferenceInput, document?: boolean): void; onRemoveModuleReference(reference: ModuleReferenceInput): void; onCancelModuleReferences(): void;
   composerLocked: boolean; composerIssue?: 'load' | 'write' | 'conflict' | 'legacy'; savedComposer?: import('../shared/chat-composer').ChatComposerContent; onResolveComposer(keep: boolean): void;
   sessionRef?: string; setSessionRef(value?: string): void; sending: boolean; error?: string; tier: Tier; setTier(value: Tier): void; thinking: Thinking;
   onSend(): void; onStop(): void; onNew(): void; onSessions(): void; onForkEdit(messageId: string): void; onReformulate(messageId: string): void; onContinue(messageId: string): void; onAgentSettings(): void;
@@ -335,7 +336,7 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
   }, [onNew, onSessions, onStop, sending]);
 
-  const isReferenceDrag = (data: DataTransfer) => [MAIL_DRAG_TYPE, SESSION_DRAG_TYPE, MODULE_REFERENCE_DRAG_TYPE].some(type => data.types.includes(type));
+  const isReferenceDrag = (data: DataTransfer) => [MAIL_DRAG_TYPE, SESSION_DRAG_TYPE, MODULE_REFERENCE_DRAG_TYPE, DOCUMENT_DRAG_TYPE].some(type => data.types.includes(type));
   // Native drag stores can hide text until drop. Keep the legacy prefix fallback
   // eligible without advertising every ordinary text drag as a reference.
   const acceptsDrop = (data: DataTransfer) => isReferenceDrag(data) || data.types.includes('text/plain');
@@ -345,6 +346,8 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
     const text = event.dataTransfer.getData('text/plain');
     const id = event.dataTransfer.getData(SESSION_DRAG_TYPE) || (text.startsWith(SESSION_DRAG_PREFIX) ? text.slice(SESSION_DRAG_PREFIX.length) : '');
     if (id && state.sessions.some(session => session.id === id && session.id !== state.activeSessionId)) { event.preventDefault(); setSessionRef(id); input.current?.focus(); return; }
+    const document = readDocumentDrag(event.dataTransfer);
+    if (document) { event.preventDefault(); onModuleReferenceDrop(document, true); input.current?.focus(); return; }
     const moduleReference = readModuleReferenceDrag(event.dataTransfer);
     if (moduleReference) { event.preventDefault(); onModuleReferenceDrop(moduleReference); input.current?.focus(); return; }
     const mailId = readMailDrag(event.dataTransfer);

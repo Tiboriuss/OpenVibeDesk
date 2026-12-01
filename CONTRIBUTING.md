@@ -53,6 +53,7 @@ These examples demonstrate different parts of the contract. The built-in adapter
 | --- | --- |
 | [Mail](modules/ovd-mail/) | Domain views, account settings, shared services, and mail references. |
 | [Files](modules/ovd-files/) | File navigation, paged content, and generic module references. |
+| [PDF](modules/ovd-pdf/) | A document reader shared by Mail, Files and third-party sources. See [Document handoff](#document-handoff) to add your own source or reader. |
 | [MCP](modules/ovd-mcp/README.md) | Connection settings, credential storage, and dynamic tool sources. |
 | [Sample notes module](examples/notes-module/README.md) | The runnable starting point for a standalone process module with HTML views and settings. |
 
@@ -96,7 +97,7 @@ Navigation contributions appear in the [OVD-Bar](docs/ovd-bar.md), whose orienta
 
 ### Host API compatibility
 
-`apiVersion: 1` identifies the manifest format. Use the optional `hostApi` field when your module requires a particular host API revision. The development host provides revision **4**. Revision 2 introduced `chats.attach_reference`. Revision 3 adds the [close lifecycle for editable HTML](#protecting-unsaved-edits). Revision 4 adds [clickable chat results](#clickable-chat-results). A module that only needs the reference action can use the following minimum.
+`apiVersion: 1` identifies the manifest format. Use the optional `hostApi` field when your module requires a particular host API revision. OVD v0.1.16 provides host API revision **5**. Revision 2 introduced `chats.attach_reference`. Revision 3 adds the [close lifecycle for editable HTML](#protecting-unsaved-edits). Revision 4 adds [clickable chat results](#clickable-chat-results). Revision 5 adds [document handoff](#document-handoff). A module that only needs the reference action can use the following minimum.
 
 ```json
 {
@@ -204,7 +205,7 @@ exports.activate = async ({ moduleId, dataDirectory, attention }) => ({
 
 Declare these example tools in the manifest like any other module function. The publisher is bound to the approved process's identity; modules cannot name another module. Keys contain 1–80 ASCII letters/digits or `._:-` and start with a letter/digit. Messages are ordinary single-line text of at most 160 characters; do not include bodies, credentials or other sensitive content. The host retains at most eight hints per module and 100 overall, in session memory.
 
-A dot appears on the module's primary OVD-Bar icon and contributed Settings categories. It breathes for ten seconds, then stays static; reduced-motion preferences disable the animation. Opening the relevant module/category acknowledges the hints captured for that visit. Newer publications remain visible, including updates to the same key, and updating an outstanding hint does not continually restart its animation. Explicit clearing removes only that module's key. Disable/failure removes its hints and ignores stale process messages. Modules without navigation or settings contributions have no icon target; their hints remain available through the shared listing.
+A dot appears on the module's primary OVD-Bar icon and contributed Settings categories. It breathes for ten seconds, then stays static; reduced-motion preferences disable the animation. Opening the relevant module/category acknowledges the hints captured for that visit. Newer publications remain visible, including updates to the same key, and updating an outstanding hint does not continually restart its animation. Explicit clearing removes only that module's key. Disable/failure removes its hints and ignores stale process messages. When a module has no OVD-Bar entry, the **…** button carries its dot and the menu names the source. Opening the menu leaves those hints pending. The collapsed bar summarizes notices from all modules.
 
 The Assistant discovers `modules.attention` and `modules.acknowledge_attention` lazily to inspect or acknowledge the same state. Hints grant no permissions, execute no actions and are not automatically copied into provider context. See [attention types](shared/module-attention.ts) and the [host](electron/module-host.ts).
 
@@ -355,6 +356,23 @@ parent.postMessage({
 If the source disappeared, its identity changed, or the view could not show it, reply with the same request ID and `opened: false`. Never resolve by title or list position. The host delivers requests to both newly opened and existing windows and checks the acknowledgement against the requested record. The Notes example includes the complete handler. A built-in host adapter registers an opener for its declared type. [Notes view](examples/notes-module/notes.html) · [Built-in reference registry](electron/module-references.ts)
 
 The same saved result is available to the Assistant through `chats.read` and `chats.open_result({sessionId, messageId, key})`. An unlinked tool hit remains accessible from the reply's results. Links without a matching host-issued binding in that reply cannot open a resource.
+
+### Document handoff
+
+A source supplies an individual document. A reader declares the exact media types it handles and returns its own reference. The host routes the handoff using the source identity `{moduleId, type, id}`. Binary data is local to the source and reader. Assistant discovery and saved citations use the ordinary module tools and reference contracts. The bundled [PDF reader](docs/pdf.md) accepts `application/pdf`.
+
+For example, a process-based ERP module can add these entries under its manifest’s `contributions` and require `"hostApi": { "min": 5 }`:
+
+```json
+{
+  "referenceTypes": [{ "id": "invoice", "title": "Invoice" }],
+  "documentSources": [{ "referenceType": "invoice", "resolveTool": "workshop-erp.export_invoice" }]
+}
+```
+
+Declare the hook in both `tools` and `capabilities`. Given `{id}`, it returns a title, canonical MIME type and a regular file path relative to its own data directory, for example `{"title":"Quote 4711.pdf","mediaType":"application/pdf","relativePath":"quotes/4711.pdf"}`. Keep that identity stable. Resolve it again when the reader reopens the source. Use a regular file inside the module’s data directory, with no symlinks in its path. The file size limit is 32 MiB. From an HTML module window, send `ovd:open-document` or `ovd:reference-document` with `requestId` and your own `reference`, using the same message/result envelope as `ovd:reference`. A domain tool can return the same source identity to the Assistant. For example, an invoice lookup can return `{"moduleId":"workshop-erp","type":"invoice","id":"4711"}`. The Assistant passes that identity to `documents.resolve` in `ovd-assistant`. For a PDF it gets a `reference` with `moduleId: "ovd-pdf"`, `type: "document"` and the reader’s document ID. It can then discover `pdf.search` or `pdf.read_page` and cite the matching pages through the [result-link contract](#clickable-chat-results).
+
+To publish a reader in a process module, declare a context reference type with `snapshotTool` and `openView`, and contribute `documentHandlers: [{mediaTypes: ["application/example"], referenceType: "document", acceptTool: "my-reader.accept"}]`. Its hook receives `{source, title, mediaType, file}`. The temporary private file is available only during the call. Copy it to module-owned storage if needed, or retain your own stable lookup. Return `{moduleId, type, id}` for the declared reader reference. Document hooks are private to the handoff, take no action confirmation and must not perform unrelated business actions. A bundled reader takes precedence. If multiple installed readers claim the same format, the host requests a single enabled reader before sharing content.
 
 ### Validate a module
 

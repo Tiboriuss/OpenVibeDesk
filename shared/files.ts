@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ModuleReferenceInput } from './references';
 
 export const fileIdSchema = z.string().regex(/^[a-f0-9]{64}$/).describe('Stabile Datei-ID aus einer Dateiliste, Auswahl oder Dateireferenz.');
 const filePath = z.string().min(1).max(4096).describe('Lokaler Ordnerpfad, absolut oder relativ zu Dokumente. ~ steht für den Benutzerordner. Alle mit den Betriebssystemrechten zugänglichen Ordner sind nutzbar.');
@@ -18,7 +19,8 @@ export type FileListRequest = z.infer<typeof fileListRequestSchema>;
 export type FileReadRequest = z.infer<typeof fileReadRequestSchema>;
 export type FileOpenRequest = z.infer<typeof fileOpenRequestSchema>;
 export type FileChooseKind = z.infer<typeof fileChooseRequestSchema>['kind'];
-export interface FileEntry { id: string; name: string; path: string; isDirectory: boolean; size: number; modifiedAt: string; }
+export interface FileDocument { source: ModuleReferenceInput; mediaType: string; }
+export interface FileEntry { document?: FileDocument; id: string; name: string; path: string; isDirectory: boolean; size: number; modifiedAt: string; }
 export interface FileNavigationTarget { path: string; selectedId?: string; }
 export interface FileOpenResult extends FileNavigationTarget { opened: true; }
 export interface FileListingPage {
@@ -27,7 +29,7 @@ export interface FileListingPage {
   revision: string; observedAt: string; warning?: string; skippedEntries?: number;
 }
 export interface FileReadResult {
-  id: string; name: string; path: string; size: number; modifiedAt: string;
+  document?: FileDocument; id: string; name: string; path: string; size: number; modifiedAt: string;
   readable: boolean; format: 'text' | 'metadata_only'; reason?: string; reasonCode?: 'unsupportedFormat' | 'tooLarge' | 'unsupportedEncoding'; text?: string;
   textOffset: number; textEnd: number; textLength: number; revision: string;
   hasMore: boolean; nextCursor?: string; complete: boolean; observedAt: string;

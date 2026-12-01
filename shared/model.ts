@@ -45,6 +45,10 @@ export interface MailViewFilter { query?: string; unreadOnly?: boolean; attachme
 export interface MailNavigationTarget { accountId: string; folder: string; messageId?: string; refresh?: boolean; requestId?: string; }
 export interface MailViewContext { accountId: string; folder: string; messageId?: string; }
 export interface WorkspaceApi {
+  openDocument(source: ModuleReferenceInput): Promise<void>;
+  referenceDocument(source: ModuleReferenceInput): Promise<void>;
+  resolveDocument(source: ModuleReferenceInput): Promise<ModuleReferenceInput>;
+  pdfViewDocument(target: import('./references').ModuleResultTarget): Promise<{title: string; bytes: Uint8Array; page: number}>;
   restartModule(moduleId: string): Promise<{ moduleId: string; restarted: boolean; outcome: 'completed' | 'cancelled'; status?: import('./modules').ModuleStatus }>;
   onModuleViewTarget(moduleId: string, viewId: string,
     show: (request: import('./references').ModuleViewTargetRequest) => Promise<boolean>): () => void;
@@ -55,7 +59,6 @@ export interface WorkspaceApi {
   getAppUpdateStatus(): Promise<AppUpdateStatus>;
   checkAppUpdates(): Promise<AppUpdateStatus>;
   openAppUpdate(version: string, destination: 'release' | 'installer'): Promise<void>;
-  openAppUpdateSettings(): Promise<void>;
   onAppUpdateStatus(callback: (status: AppUpdateStatus) => void): () => void;
   getWorkspaceSaveStatus(): Promise<WorkspaceSaveStatus>;
   retryWorkspaceSave(): Promise<WorkspaceSaveStatus>;
@@ -74,7 +77,7 @@ export interface WorkspaceApi {
   retrySpeech(id: string): Promise<import('./speech').SpeechSessionStart>;
   cancelSpeech(id?: string): Promise<void>;
   onSpeechEvent(callback: (event: import('./speech').SpeechSessionEvent) => void): () => void;
-  showBarMenu(): Promise<void>;
+  showBarMenu(clippedEntryIds?: string[]): Promise<import('./ovd-bar').BarMenuSelection | undefined>;
   revealBar(): Promise<void>;
   setBarInteraction(value: { hovered: boolean; focused: boolean }): void;
   getBarPresentation(): Promise<{ collapsed: boolean; error?: string }>;

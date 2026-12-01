@@ -32,7 +32,7 @@ For a newer version, finish running work, quit OVD, and run the new installer us
 
 ### Data and update scope
 
-Installed macOS and Windows builds check GitHub Releases at startup by default. Under **Settings → Updates**, you can check now, turn startup checks off, or choose **Preview and stable** to include alphas. When a matching installer is ready, OVD marks the Settings icon and offers the download. Install it over the current app. Manage independently downloaded modules under **Settings → Modules**. [Update settings and reminders](releases.md#check-for-updates-in-ovd)
+Installed macOS and Windows builds check GitHub Releases at startup by default. Under **Settings → Updates**, you can check now, turn startup checks off, or choose **Preview and stable** to include alphas. When a matching installer is ready, a dot appears on the OVD-Bar’s **…** button. Choose **… → Settings** to open **Updates** and download the installer. Install it over the current app. Manage independently downloaded modules under **Settings → Modules**. [Update settings and reminders](releases.md#check-for-updates-in-ovd)
 
 App updates retain the `ai-workspace` user profile. Existing legacy OS credential entries are left untouched, but this checkout uses local credential files and does not import those entries automatically. The first update from an OS-store build needs one-time password/key reentry and OAuth sign-in; see [Credential storage](#credential-storage). Do not delete the profile when replacing the app. While OVD is still an early version, keep a backup of important local data before changing versions; downgrading to an older version is not an established recovery method.
 
@@ -71,13 +71,13 @@ A second launch reuses the existing app instance, so close the previous process 
 
 ### Choose the interface language
 
-OVD starts in English. Open **Settings → Appearance → Interface language** (**Einstellungen → Darstellung → Oberflächensprache**) and choose **System**, **Deutsch** or **English**. Open windows update immediately. **System** uses the first supported language in your operating system’s preferred list and falls back to English. You can also ask the Assistant to change the interface language.
+OVD starts in English. Choose **… → Settings** on the OVD-Bar, then open **Appearance → Interface language** (**Darstellung → Oberflächensprache**) and choose **System**, **Deutsch** or **English**. Open windows update immediately. **System** uses the first supported language in your operating system’s preferred list and falls back to English. You can also ask the Assistant to change the interface language.
 
 Chat, session management, host settings and the OVD-Bar use the selected language. Each module supplies its own translations. Speech recognition has its own [language setting](#enable-speech-input).
 
 ### Arrange the workspace
 
-Open module windows from the OVD-Bar. Its **…** menu provides common size, orientation and placement choices; **Customize OVD-Bar…** opens the complete settings. Under **Settings → OVD-Bar**, choose a vertical or horizontal layout, size, background opacity, foreground behavior and optional idle collapse. Drag its grip for free placement. **Items and order** sets the order of available entries.
+Open module windows from the OVD-Bar. Its **…** menu provides common size, orientation and placement choices. **Customize OVD-Bar…** opens the OVD-Bar category directly. Under **Settings → OVD-Bar**, choose a vertical or horizontal layout, size, background opacity, foreground behavior and optional idle collapse. Drag its grip for free placement. **Items and order** sets the order of available entries.
 
 The Assistant can make the same changes, for example “Make the OVD-Bar horizontal at the bottom” or “Move Files before Mail.” Position and preferences survive restart. See the [OVD-Bar guide](ovd-bar.md) for keyboard use and display behavior.
 
@@ -115,6 +115,8 @@ With a module that supports references, try “Attach the note about the worksho
 ### Open a result from Chat
 
 Ask “Show my last ten emails in a table” and select a subject to open that message in Mail. Notes 0.5.0 supports the same workflow. If an answer lists titles as plain text, look for the linked item or expand **Results** underneath it. Keyboard users can focus a result and press **Enter**.
+
+For a supplier quote, drag the PDF attachment from the message into Chat and ask “What is the net price of the water pump?” Select the page link in the answer to open the quote at that page. The same workflow works from Files. [Using the PDF reader](pdf.md)
 
 Reopening the saved chat or a branch keeps the links to the original records. Mail checks the saved message identity with the IMAP server when you open it. If the server is offline, a record is gone or its module is unavailable, the answer stays readable. Older answers that never recorded a result identity remain plain text.
 
@@ -174,7 +176,7 @@ For a truncated preview, select **Read full text** to read the underlying messag
 
 ### Configure optional modules and MCP
 
-Open **Settings → Modules** (**Einstellungen → Module**) to manage modules. The Assistant is required; Mail, Files and MCP are included optional modules. Enable or disable them here. Arrange their available navigation entries under **OVD-Bar → Items and order** (**OVD-Bar → Einträge & Reihenfolge**). The [OVD-Bar guide](ovd-bar.md) covers orientation, size, placement, background opacity and optional idle collapse.
+Open **Settings → Modules** (**Einstellungen → Module**) to manage modules. The Assistant is required; Mail, Files, PDF and MCP are included optional modules. Enable or disable them here. Arrange their available navigation entries under **OVD-Bar → Items and order** (**OVD-Bar → Einträge & Reihenfolge**). The [OVD-Bar guide](ovd-bar.md) covers orientation, size, placement, background opacity and optional idle collapse.
 
 #### Restart a stopped module
 
@@ -272,6 +274,6 @@ Releases through **v0.1.7** used the OS credential store. When updating directly
 | An installed module is not active | Select **Approve and enable** after installation or an update. Downloading does not grant execution approval. |
 | A module update shows a conflict | The installed ID may belong to another source or a manually modified package. OVD will not silently replace it; see [module repositories](module-repositories.md). |
 | Files open at Documents | Navigate with the path bar. Documents is a starting location; access follows OS permissions. |
-| A binary file has no text preview | PDF, Office, and other binary formats currently provide metadata rather than extracted content. |
+| A binary file has no text preview | For a PDF, enable the [PDF reader](pdf.md) under Modules and open or reference the document. Scanned pages may have no text layer. Other unsupported binary formats provide metadata. |
 
 For changes and local packaging commands, continue with [Contributing](../CONTRIBUTING.md#development). For incomplete features, see the [current limitations](../README.md#data-and-current-limitations).

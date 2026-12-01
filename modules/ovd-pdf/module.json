@@ -1,0 +1,36 @@
+{
+  "apiVersion": 1,
+  "hostApi": { "min": 5 },
+  "id": "ovd-pdf",
+  "title": "PDF",
+  "version": "0.1.0",
+  "description": "PDF-Dokumente aus anderen Modulen öffnen, durchsuchen und mit genauen Seitenquellen im Chat lesen.",
+  "keywords": ["pdf", "dokument", "angebot", "rechnung", "anhang", "quelle", "seite", "lesen", "durchsuchen"],
+  "locales": {
+    "en": {
+      "title": "PDF",
+      "description": "Open PDF documents from other modules, find text and answer questions with links to the exact pages.",
+      "keywords": ["pdf", "document", "quote", "invoice", "attachment", "page", "source", "read", "search"],
+      "views": { "pdf": { "title": "PDF" } },
+      "referenceTypes": { "document": { "title": "PDF document" }, "page": { "title": "PDF page" } },
+      "tools": {
+        "pdf.read_page": { "label": "Read PDF page", "description": "Read embedded text on a physical page (1-based) using documentId from the document reference. For a raw source reference, use documents.resolve in ovd-assistant first. Follow nextOffset for the rest of that page. Cite the host-issued resultLinks for pages used in your answer. A page may contain no extractable text." },
+        "pdf.search": { "label": "Search PDF", "description": "Find literal text in this PDF starting at startPage. Use nextPage as startPage for subsequent pages. Matches have a page excerpt and source link. Read the matching page for context." },
+        "pdf.open_page": { "label": "Open PDF page", "description": "Show this exact PDF version at a physical page (1-based) in the reader. Use pdf.read_page to read page text." }
+      }
+    }
+  },
+  "capabilities": ["pdf.read_page", "pdf.search", "pdf.open_page"],
+  "permissions": ["storage.workspace", "windows.manage"],
+  "runtime": { "type": "host-adapter", "adapter": "ovd-pdf-v1" },
+  "contributions": {
+    "views": [{ "id": "pdf", "title": "PDF", "renderer": "pdf", "icon": "file" }],
+    "navigation": [],
+    "settings": [],
+    "referenceTypes": [
+      { "id": "document", "title": "PDF-Dokument", "openView": "pdf" },
+      { "id": "page", "title": "PDF-Seite", "openView": "pdf" }
+    ],
+    "documentHandlers": [{ "mediaTypes": ["application/pdf"], "referenceType": "document" }]
+  }
+}

@@ -26,7 +26,7 @@ export interface ModuleLocaleCatalog {
   tools?: Record<string, { label?: string; description?: string; keywords?: string[] }>;
 }
 /** Additive host contract revision, independent of the manifest format and app release. */
-export const MODULE_HOST_API_VERSION = 4;
+export const MODULE_HOST_API_VERSION = 5;
 export type ModuleViewCloseAction = 'inspect' | 'save';
 export type ModuleViewCloseStatus = 'clean' | 'dirty' | 'failed' | 'unmounted';
 export interface ModuleHostApiRange { min: number; max?: number; }
@@ -49,6 +49,8 @@ export interface ModuleManifest {
     navigation: ModuleNavigationContribution[];
     settings: ModuleSettingsContribution[];
     referenceTypes?: ModuleReferenceContribution[];
+    documentSources?: { referenceType: string; resolveTool?: string }[];
+    documentHandlers?: { mediaTypes: string[]; referenceType: string; acceptTool?: string }[];
     memory?: ModuleMemoryContribution;
     events?: ModuleEventContribution;
   };

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { defaultUiLocale, type UiLocale } from './locale';
 import type { UiAction } from './actions';
 import type { ModuleInfo } from './modules';
 
@@ -16,27 +15,23 @@ export interface NavigationEntry {
   moduleTitle: string;
   available: boolean;
   action?: UiAction;
+  view?: string;
 }
 
 export const coreNavigationEntries: readonly NavigationEntry[] = [
   { id: 'assistant', title: 'Assistant', icon: 'assistant', order: 20, moduleId: 'ovd-assistant', moduleTitle: 'OpenVibeDesk', available: true, action: { type: 'open_window', kind: 'chat' } },
-  { id: 'sessions', title: 'Chats', icon: 'sessions', order: 30, moduleId: 'ovd-assistant', moduleTitle: 'OpenVibeDesk', available: true, action: { type: 'open_window', kind: 'sessions' } },
-  { id: 'settings', title: 'Einstellungen', icon: 'settings', order: 1000, moduleId: 'ovd-assistant', moduleTitle: 'OpenVibeDesk', available: true, action: { type: 'open_window', kind: 'settings' } }
+  { id: 'sessions', title: 'Chats', icon: 'sessions', order: 30, moduleId: 'ovd-assistant', moduleTitle: 'OpenVibeDesk', available: true, action: { type: 'open_window', kind: 'sessions' } }
 ];
 
-/** Keep the user's existing position when the former core view becomes a module. */
+/** Migrate former launcher IDs while preserving the order of the remaining entries. */
 export function migrateNavigationOrder(ids: readonly string[]): string[] {
-  return [...new Set(ids.map(id => id === 'files' ? 'ovd-files:files' : id))];
+  return [...new Set(ids.filter(id => id !== 'settings').map(id => id === 'files' ? 'ovd-files:files' : id))];
 }
 
 /** Public metadata only: ordering never enables a module or executes its code. */
-export function localizedCoreNavigation(locale: UiLocale): readonly NavigationEntry[] {
-  return locale === 'en' ? coreNavigationEntries.map(item => item.id === 'settings' ? { ...item, title: 'Settings' } : item) : coreNavigationEntries;
-}
-
-export function getNavigationEntries(modules: readonly ModuleInfo[], includeUnavailable = false, locale: UiLocale = defaultUiLocale): NavigationEntry[] {
-  return [...localizedCoreNavigation(locale), ...modules.filter(module => module.manifest && (includeUnavailable || module.status === 'ready')).flatMap(module => (module.manifest?.contributions.navigation ?? []).filter(item => module.manifest!.contributions.views.some(view => view.id === item.view)).map(item => ({
-    id: `${module.id}:${item.id}`, title: item.title, icon: item.icon ?? 'grid', order: item.order ?? 100,
+export function getNavigationEntries(modules: readonly ModuleInfo[], includeUnavailable = false): NavigationEntry[] {
+  return [...coreNavigationEntries, ...modules.filter(module => module.manifest && (includeUnavailable || module.status === 'ready')).flatMap(module => (module.manifest?.contributions.navigation ?? []).filter(item => module.manifest!.contributions.views.some(view => view.id === item.view)).map(item => ({
+    id: `${module.id}:${item.id}`, title: item.title, icon: item.icon ?? 'package', order: item.order ?? 100, view: item.view,
     moduleId: module.id, moduleTitle: module.title, available: module.status === 'ready'
   })))];
 }

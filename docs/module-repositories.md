@@ -8,7 +8,7 @@ A **source** is a configured GitHub repository or HTTPS catalog endpoint. Its **
 
 | Integration | How it reaches OVD | How it is updated |
 | --- | --- | --- |
-| Bundled Assistant, Mail, Files and MCP | Included with the app; the Assistant is required and the other three are optional. | Install a newer OVD release. Repositories cannot replace these modules. |
+| Bundled Assistant, Mail, Files, PDF and MCP | Included with the app; the Assistant is required and the others are optional. | Install a newer OVD release. Repositories cannot replace these modules. |
 | Downloaded module | Select a package from a configured source, install it, then approve and activate its code. | Refresh the catalog, select the advertised newer version, then approve the changed code. |
 | Module under local development | Copy a complete module folder into the profile's `modules/` directory and restart OVD. | Update the local files and restart; changed code needs new approval. |
 | MCP server | Configure a connection in **Settings → MCP** and approve the tool definitions you want to use. | The server supplies its tool catalog. Changed definitions appear for review. [MCP tool permissions](../modules/ovd-mcp/README.md#reviewing-tool-changes) |

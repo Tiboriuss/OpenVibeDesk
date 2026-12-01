@@ -2,11 +2,15 @@ import { useUiLocale } from '../../../src/locale';
 import { mailText } from './mail-locale';
 import { mailFormat } from './mail-format';
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, Download, FileText, Mail, MailCheck, MailOpen, MoreHorizontal, Paperclip, PenLine, RefreshCw, Reply, Search, Settings, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, Download, FileText, ExternalLink, Link2, Mail, MailCheck, MailOpen, MoreHorizontal, Paperclip, PenLine, RefreshCw, Reply, Search, Settings, X } from 'lucide-react';
 import type { ImapFolder, ImapMessage, MailAccountSummary } from '../../../shared/mail';
 import type { MailViewFilter } from '../../../shared/model';
 import { HtmlMailBody } from './HtmlMailBody';
 import { MailTextReader } from './MailTextReader';
+import { useDocumentHandlers } from '../../../src/useDocumentHandlers';
+import { writeDocumentDrag } from '../../../shared/documents';
+import { documentMediaType } from '../../../shared/document-media-type';
+import { mailAttachmentSource } from '../document';
 import { writeMailDrag } from '../../../src/mail-reference';
 import './imap-mail.css';
 
@@ -93,6 +97,8 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
   const searchInput = useRef<HTMLInputElement>(null);
   const [downloading, setDownloading] = useState<{ messageId: string; index: number }>();
   const [marking, setMarking] = useState<string>();
+  const hasReader = useDocumentHandlers();
+  const [documentBusy, setDocumentBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const selected = selectedMessage && selectedMessage.id === selectedMessageId ? selectedMessage : messages.find(message => message.id === selectedMessageId);
   const [displayBusy, setDisplayBusy] = useState<string>();
@@ -273,6 +279,17 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
   function updateQuery(value: string) { rememberPosition(); if (draftsSelected) onFolder(selectedFolder); setQuery(value); }
   function submitSearch() { rememberPosition(); if (query.trim()) onSearch?.(query.trim()); else onClearSearch?.(); }
   function clearSearch() { setQuery(''); onClearSearch?.(); }
+  async function useAttachment(message: ImapMessage, index: number, action: 'open' | 'reference') {
+    if (documentBusy) return;
+    setDocumentBusy(true);
+    setActionError('');
+    const source = mailAttachmentSource(message.id, index);
+    try {
+      if (action === 'open') await window.workspace.openDocument(source);
+      else await window.workspace.referenceDocument(source);
+    } catch (reason) { setActionError(reason instanceof Error ? reason.message : copy.readerError); }
+    finally { setDocumentBusy(false); }
+  }
   async function downloadAttachment(message: ImapMessage, index: number) {
     if (!onDownloadAttachment || downloading) return;
     setActionError(''); setDownloading({ messageId: message.id, index });
@@ -381,7 +398,20 @@ export function ImapMailView({ largeText, accounts, folders, messages, dateBasis
             <div className="imap-sender-line"><div className="imap-avatar" aria-hidden="true">{initials(selected.from)}</div><div className="imap-sender"><strong>{senderName(selected.from)}</strong><small title={selected.from}>{senderAddress(selected.from)}</small></div><time dateTime={selected.date} title={copy.sentDate}>{formatDate(selected.date, true)}</time></div>
             <div className="imap-recipient-line"><span>{copy.to}</span><span title={selected.to}>{selected.to || copy.noRecipientSpecified}</span></div>
             {showDetails && <dl className="imap-metadata"><div><dt>{copy.from}</dt><dd>{selected.from}</dd></div><div><dt>{copy.to}</dt><dd>{selected.to || copy.unspecified}</dd></div>{selected.cc && <div><dt>CC</dt><dd>{selected.cc}</dd></div>}<div><dt>{copy.account}</dt><dd>{selectedAccount?.email}</dd></div>{selected.folder && <div><dt>{copy.folder}</dt><dd>{selected.folder}</dd></div>}{selected.receivedAt && <div><dt>{copy.received}</dt><dd>{formatDate(selected.receivedAt, true)}</dd></div>}{selected.messageId && <div><dt>{copy.messageId}</dt><dd>{selected.messageId}</dd></div>}</dl>}
-            {selected.attachments.length > 0 && <div className="imap-attachments"><h3><Paperclip size={13} />{selected.attachments.length} {selected.attachments.length === 1 ? copy.attachment : copy.attachments}</h3><div className="imap-attachment-list">{selected.attachments.map((attachment, index) => <div className="imap-attachment" key={`${attachment.name}-${index}`}><FileText size={20} /><div><span>{attachment.name || copy.attachment}</span><small>{formatSize(attachment.size)}</small></div>{onDownloadAttachment && <button type="button" disabled={!!downloading || loading} onClick={() => void downloadAttachment(selected, index)} aria-label={copy.downloadNamed(attachment.name || copy.attachment)} title={copy.download}><Download size={16} />{downloading?.messageId === selected.id && downloading.index === index && <span>{copy.loading}</span>}</button>}</div>)}</div></div>}
+            {selected.attachments.length > 0 && <div className="imap-attachments"><h3><Paperclip size={13} />{selected.attachments.length} {selected.attachments.length === 1 ? copy.attachment : copy.attachments}</h3><div className="imap-attachment-list">{selected.attachments.map((attachment, index) => {
+              const available = hasReader(documentMediaType(attachment.name, attachment.mediaType));
+              const name = attachment.name || copy.attachment;
+              return <div className="imap-attachment" key={attachment.part} draggable={available} onDragStart={event => {
+                if (available) writeDocumentDrag(event.dataTransfer, mailAttachmentSource(selected.id, index));
+              }}>
+                <FileText size={20} aria-hidden="true"/><div><span title={name}>{name}</span><small>{formatSize(attachment.size)}</small></div>
+                {available && <>
+                  <button type="button" disabled={documentBusy} onClick={() => void useAttachment(selected, index, 'open')} title={copy.openNamed(name)} aria-label={copy.openNamed(name)}><ExternalLink size={16}/></button>
+                  <button type="button" disabled={documentBusy} onClick={() => void useAttachment(selected, index, 'reference')} title={copy.referenceNamed(name)} aria-label={copy.referenceNamed(name)}><Link2 size={16}/></button>
+                </>}
+                {onDownloadAttachment && <button type="button" disabled={!!downloading || loading} onClick={() => void downloadAttachment(selected, index)} aria-label={copy.downloadNamed(name)} title={copy.download}><Download size={16}/>{downloading?.messageId === selected.id && downloading.index === index && <span>{copy.loading}</span>}</button>}
+              </div>;
+            })}</div></div>}
             {textReaderId !== selected.id && selected.bodyLoaded && !bodyLoading && selected.bodyHtml?.trim() && <div className="mail-reader-controls" aria-label={copy.readingMode}>
               <div className="mail-reader-format" role="group" aria-label={copy.messageFormat}>
                 <button type="button" aria-pressed={useHtml} disabled={!onDisplay || !!displayBusy} onClick={() => void changeDisplay({ format: 'html' })}>HTML</button>

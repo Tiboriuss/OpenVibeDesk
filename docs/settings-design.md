@@ -58,7 +58,7 @@ The Assistant title bar has its own reversible pin, also available under **Appea
 
 ### OVD-Bar appearance and order
 
-The **OVD-Bar** category groups orientation, size, placement and background opacity separately from foreground/idle-collapse behavior. Controls are compact, searchable and backed by the same validated settings service as the Assistant. The bar menu opens this category directly. See the [OVD-Bar guide](ovd-bar.md) for behavior, defaults and platform limits.
+The **OVD-Bar** category groups orientation, size, placement and background opacity separately from foreground/idle-collapse behavior. Controls are compact, searchable and backed by the same validated settings service as the Assistant. **… → Customize OVD-Bar…** opens this category directly. See the [OVD-Bar guide](ovd-bar.md) for behavior, defaults and platform limits.
 
 The sliders save at the end of a pointer or keyboard adjustment, or on blur; other bar controls save immediately. Failed saves retain the edited values with a retry action. Appearance/behavior and entry order have separate resets. The Assistant can change preferences through `settings.update`, inspect actual geometry through `bar.get`, and place the bar through `bar.move`; internal category ID `dock` remains stable.
 

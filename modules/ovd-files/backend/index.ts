@@ -7,6 +7,7 @@ import type { CapabilityContext, WorkspaceCapabilityRegistry } from '../../../el
 import { fileIdSchema, fileOpenRequestSchema, fileChooseRequestSchema, type FileChooseKind, type FileListRequest, type FileOpenRequest, type FileOpenResult, type FileReadRequest } from '../../../shared/files';
 import type { ModuleReference, ModuleReferenceInput, ModuleReferenceSummary } from '../../../shared/references';
 import type { WindowKind } from '../../../shared/model';
+import { documentMediaType } from '../../../shared/document-media-type';
 import { FilesService } from './file-service';
 import { filesCapabilityDefinitions } from './capabilities';
 
@@ -62,8 +63,19 @@ export function createFilesModule(host: FilesModuleHost) {
     assertActive(context);
     const id = fileIdSchema.parse(rawId), entry = await service.rememberReference(id, context.signal);
     assertActive(context);
-    const extension = path.extname(entry.name).toLocaleLowerCase();
-    return { moduleId: 'ovd-files', type: 'file', id, title: entry.name.slice(0, 200), description: 'Dateireferenz · Inhalt wird beim Senden gezielt aufgelöst', size: entry.size, mediaType: extension === '.md' || extension === '.markdown' ? 'text/markdown' : extension === '.json' ? 'application/json' : extension === '.csv' ? 'text/csv' : extension === '.pdf' ? 'application/pdf' : extension === '.txt' || extension === '.text' ? 'text/plain' : 'application/octet-stream', icon: 'file' };
+    return { moduleId: 'ovd-files', type: 'file', id, title: entry.name.slice(0, 200), description: 'Dateireferenz · Inhalt wird beim Senden gezielt aufgelöst', size: entry.size, mediaType: documentMediaType(entry.name), icon: 'file' };
+  }
+  async function describeDocument(id: string, context: CapabilityContext) {
+    assertActive(context);
+    const entry = await service.rememberReference(fileIdSchema.parse(id), context.signal);
+    assertActive(context);
+    return { title: entry.name, mediaType: documentMediaType(entry.name) };
+  }
+  async function readDocument(id: string, context: CapabilityContext) {
+    assertActive(context);
+    const document = await service.readDocument(fileIdSchema.parse(id), context.signal);
+    assertActive(context);
+    return document;
   }
   async function snapshotReference(rawId: string, context: CapabilityContext): Promise<ModuleReference> {
     const summary = await getReference(rawId, context), page = await read({ id: summary.id, maxChars: 4000 }, context);
@@ -123,7 +135,7 @@ export function createFilesModule(host: FilesModuleHost) {
     deactivate() { active = false; service.clearTransientState(); },
     knowsPath(canonical: string) { return active && service.knowsPath(canonical); },
     getCacheStats() { return service.getCacheStats(); },
-    registerCapabilities, registerIpc, list, read, open, choose, getReference, snapshotReference, operationAdapter
+    registerCapabilities, registerIpc, list, read, open, choose, describeDocument, readDocument, getReference, snapshotReference, operationAdapter
   };
 }
 export type FilesModule = ReturnType<typeof createFilesModule>;
