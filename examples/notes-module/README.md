@@ -17,13 +17,19 @@ For local development:
 
 Both copies use the ID `sample-notes`. Use one installation method per profile: a repository package cannot overwrite a manually installed module with the same ID.
 
+### Attach a note to a chat draft
+
+Use the local example from this checkout for this workflow. Save a note such as “Workshop lift inspection” in Notes and select **Attach to chat** beside it. The draft shows the note's first line as a reference chip. To try the Assistant route independently, remove the chip and send “Find my workshop lift inspection note and attach it to my next message.” The same note appears in the composer. Leave that draft unsent and restart OVD. Opening the conversation restores the chip and any draft text.
+
 ## How it works
 
 [`module.json`](module.json) contains metadata, contributions and tool schemas only. After approval and activation, the host loads [`backend.cjs`](backend.cjs) in a separate process and calls `activate({ moduleId, dataDirectory })`. The result supplies named handlers in `tools`; each receives `(args, { signal })`.
 
-The backend validates inputs in addition to the manifest schema, honors cancellation, limits listed note data to 24 KiB per page, and writes updates atomically to `notes.json` in the host-provided data directory. It stores at most 500 notes of up to 2,000 characters each. Listing uses `query`, `offset` and `limit` (default 20, maximum 50), with `hasMore` and `nextOffset` for continuation. The example deliberately provides searching/reading and adding notes; it does not expose editing or deletion.
+The backend validates inputs, honors cancellation, limits listed note data to 24 KiB per page, and writes updates atomically to `notes.json` in the host-provided data directory. It stores at most 500 notes of up to 2,000 characters each. Listing uses `query`, `offset` and `limit` (default 20, maximum 50), with `hasMore` and `nextOffset` for continuation.
 
 [`notes.html`](notes.html) and [`settings.html`](settings.html) run in separate isolated iframes. Their HTML, CSS and JavaScript are self-contained. The UI calls tools with `parent.postMessage({ type: 'ovd:invoke', requestId, tool, args }, '*')` and receives `ovd:result` with the matching `requestId`, `ok`, and either `result` or `error`. Both sides check the sender window. Module views have no direct access to the workspace API.
+
+The list and add tools return a `reference` with each note. Its fields are `moduleId: "sample-notes"`, `type: "note"` and the stored note ID. The window passes this object through the `ovd:reference` bridge. The Assistant passes the same object to the host's `chats.attach_reference` tool. OVD asks the module's declared `sample-notes.reference` function for the note. This read returns the full plain text, its content revision and the title used for the chip. Existing notes keep their original IDs. [Resource references](../../CONTRIBUTING.md#resource-references)
 
 The local example includes German and English. Set **Settings → Appearance → Interface language** to **English** with Notes open. The window title, OVD-Bar entry, Settings category and note controls switch language. An unsaved note keeps its text. Searching for “memo” finds the module and “lookup” finds its list tool. The [catalog and iframe contract](../../CONTRIBUTING.md#localized-contributions) describes how to support another module.
 
@@ -44,4 +50,4 @@ node scripts/prepare-module-repository.cjs examples/notes-module /path/to/your-m
 
 For a customized module, replace the example path with its prebuilt folder. The helper generates an immutable version directory and a catalog listing; it does not publish to Git or execute the module. Exercise the installed package through its window and the Assistant in a separate profile before publishing. Increment the manifest version for every update, including documentation changes shipped inside the package. See [publishing a module](../../docs/module-repositories.md#publish-a-module) for private catalogs, hashes, compatibility and update behavior.
 
-This example covers basic tools, a view, settings and persistence. It does not implement chat references or durable operation reconciliation. For those extensions, follow the [full module contract](../../CONTRIBUTING.md#building-modules) and the [Skill Library example](https://github.com/Tiboriuss/OpenVibeDesk-Modules/tree/main/modules/skill-library).
+For additional module features, see the [full module contract](../../CONTRIBUTING.md#building-modules) and the [Skill Library example](https://github.com/Tiboriuss/OpenVibeDesk-Modules/tree/main/modules/skill-library).

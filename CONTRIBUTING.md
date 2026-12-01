@@ -251,6 +251,14 @@ Treat snapshots, complete-source pages and compacted tool-result pages as distin
 
 The shared [reference contract](shared/references.ts) carries only `{moduleId,type,id}` during drag and drop. Use the `application/x-openvibedesk-reference` MIME type and a `text/plain` fallback containing `openvibedesk-reference:` followed by the same JSON object; set `effectAllowed` to `copy`. Do not include content, metadata or instruction roles in the payload. Built-in host adapters register resolution through [ModuleReferenceRegistry](electron/module-references.ts); renderers cannot submit arbitrary text as a trusted snapshot. Preserve selection, removal, sending, local restoration, and chat branching.
 
+For resources that can be attached from the module window, return the same identity from the module's search or list tool. For example, a note search result can include the following field alongside its title:
+
+```json
+{ "reference": { "moduleId": "sample-notes", "type": "note", "id": "<note-id>" } }
+```
+
+The Assistant discovers `chats.attach_reference` in `ovd-assistant` and passes those three fields directly. The host resolves the display metadata through the owning module and adds the selection to the draft of the chat that requested it. Reattaching the same resource leaves a single chip. The module window uses the same identity through `ovd:reference`. The user can review or remove the selection before sending. [Notes example](examples/notes-module/README.md)
+
 A process module can declare a `snapshotTool` on a reference contribution:
 
 ```json

@@ -321,16 +321,53 @@ async function snapshotModuleReference(input: ModuleReferenceInput, sessionId: s
     throw error;
   }
 }
-async function selectModuleReference(raw: ModuleReferenceSummary): Promise<void> {
-  const summary = moduleReferenceSummarySchema.parse(raw);
-  const sessionId = currentState.activeSessionId;
-  await openPanel('chat');
-  changeSelectedContext(sessionId, content => {
-    const references = content.references ?? [];
-    if (references.some(item => sameModuleReference(item, summary))) return content;
-    if (references.length >= MAX_MODULE_REFERENCES) throw new Error(chatText().removeReference);
-    return { ...content, references: [...references, summary] };
-  });
+function referenceDraftSession(context: CapabilityContext): string {
+  const sessionId = context.origin === 'agent' ? context.sessionId : currentState.activeSessionId;
+  if (!sessionId) throw new Error(chatText().chatMissing);
+  return sessionId;
+}
+function referenceOwner(input: ModuleReferenceInput): string {
+  const record = moduleHost?.registry.getRuntimeRecord(input.moduleId);
+  if (record?.module.status !== 'ready' || !record.module.manifest?.contributions.referenceTypes?.some(type => type.id === input.type)) {
+    throw new Error(chatText().referenceUnavailable);
+  }
+  return record.fingerprint;
+}
+async function attachModuleReference(input: ModuleReferenceInput, context: CapabilityContext) {
+  const sessionId = referenceDraftSession(context);
+  const owner = referenceOwner(input);
+  const { origin, signal } = context;
+  // The lookup does not dispatch the composer's write or inherit its operation identity.
+  const summary = await moduleReferences.summary(input, { origin, signal, sessionId, owner: context.owner });
+  if (origin === 'ui') await openPanel('chat');
+  const assertCurrent = () => {
+    signal.throwIfAborted();
+    if (referenceOwner(input) !== owner) throw new Error(chatText().referenceUnavailable);
+  };
+  const attached = (content: ChatComposerContent) => content.references?.some(item => sameModuleReference(item, input));
+  const checkCapacity = (content: ChatComposerContent) => {
+    if (!attached(content) && (content.references?.length ?? 0) >= MAX_MODULE_REFERENCES) throw new Error(chatText().removeReference);
+  };
+
+  await context.validateOperation?.();
+  assertCurrent();
+  const draft = getChatComposer(sessionId);
+  if (!attached(draft.content)) {
+    checkCapacity(draft.content);
+    await context.beforeDispatch?.();
+    await context.validateOperation?.();
+    assertCurrent();
+    // Merge into the latest draft after lookup and journal acknowledgement.
+    changeSelectedContext(sessionId, content => {
+      if (attached(content)) return content;
+      checkCapacity(content);
+      return { ...content, references: [...(content.references ?? []), summary] };
+    });
+  }
+  try { await checkpoints.flush(); }
+  catch { throw new Error(checkpoints.status().error ?? chatText().composerSaveFailed); }
+  if (!attached(getChatComposer(sessionId).content)) throw new Error(chatText().composerChanged);
+  return { sessionId, summary };
 }
 const viewProjectors = new WeakMap<BrowserWindow, WorkspaceViewProjector>();
 const sentViews = new WeakMap<BrowserWindow, ReturnType<WorkspaceViewProjector['project']>>();
@@ -848,6 +885,10 @@ function registerWorkspaceCapabilities(): void {
   workspaceCapabilities.register('chats.use_model', async ({ tier }) => { const config = currentState.ai; if (!config || !(tier === 'smart' ? config.smartModel : config.simpleModel)) throw new Error(chatText().modelNotConfigured); await openPanel('chat'); panels.get('chat')?.webContents.send('chat:use-model', tier); return { tier, appliesTo: 'next_messages' }; });
   workspaceCapabilities.register('chats.open', async ({ sessionId }) => { selectWorkspaceChat(sessionId); await openPanel('chat'); return { sessionId, opened: true }; });
   workspaceCapabilities.register('chats.rename', ({ sessionId, title }) => { renameWorkspaceChat(sessionId, title); return { sessionId, renamed: true }; });
+  workspaceCapabilities.register('chats.attach_reference', async (reference, context) => {
+    const { sessionId } = await attachModuleReference(reference, context);
+    return { selected: true, sessionId, reference, sent: false };
+  }, { deferDispatch: true });
   workspaceCapabilities.register('chats.reference', ({ sessionId }) => referenceWorkspaceChat(sessionId));
   workspaceCapabilities.register('chats.fork', ({ messageId, replacementText }) => { const result = forkWorkspaceChat(messageId, replacementText, true); return { sessionId: result.sessionId, created: true }; });
   workspaceCapabilities.register('chats.reformulate', async ({ messageId, sessionId, tier }, context) => {
@@ -1339,7 +1380,7 @@ function requireFilesModule(): FilesModule {
 async function initializeFilesModule(): Promise<void> {
   if (filesModule) { filesModule.activate(); return; }
   const { createFilesModule } = await import('../modules/ovd-files/backend');
-  const module = createFilesModule({ dataRoot: path.join(app.getPath('userData'), 'module-data', 'ovd-files'), panels, openPanel, operationOwner, uiOperationContext, selectedLocalFiles, reference: selectModuleReference,
+  const module = createFilesModule({ dataRoot: path.join(app.getPath('userData'), 'module-data', 'ovd-files'), panels, openPanel, operationOwner, uiOperationContext, selectedLocalFiles, reference: async (input, context) => (await attachModuleReference(input, context)).summary,
     verifySender: event => { requireFilesModule(); verifySender(event); }, verifyPanel: (event, kinds) => { requireFilesModule(); verifyPanel(event, kinds); } });
   await module.initialize();
   module.registerCapabilities(workspaceCapabilities);
@@ -1462,8 +1503,16 @@ async function initializeModules(): Promise<void> {
   await moduleRepositories.initialize();
   await moduleHost.initialize();
   const coreReads = new Set(['workspace.save_status', 'context.get', 'time.now', 'time.resolve_range', 'time.difference', 'math.calculate', 'windows.list', 'bar.get', 'chats.list', 'chats.read', 'chats.read_draft', 'settings.get', 'updates.status', 'updates.check', 'diagnostics.status', 'navigation.get', 'modules.list', 'modules.events_status', 'modules.attention', 'modules.repositories_list', 'modules.repository_catalog', 'settings.agent_get', 'settings.speech_get', 'settings.ai_get', 'settings.ai_models', 'operations.get_run', 'operations.read_result', 'operations.reconcile']);
-  moduleHost.registerOperationAdapter('ovd-assistant', { prepare(action, args) {
+  moduleHost.registerOperationAdapter('ovd-assistant', { prepare(action, args, context) {
     if (coreReads.has(action)) return { args, effect: 'read' };
+    if (action === 'chats.attach_reference') {
+      const input = moduleReferenceInputSchema.parse(args);
+      const draft = getChatComposer(referenceDraftSession(context));
+      // A retry is bound to this draft, selection and owner code. Edits to draft text or unrelated chips commute.
+      const id = createHash('sha256').update(JSON.stringify([draft.sessionId, input.moduleId, input.type, input.id])).digest('hex');
+      const selected = draft.content.references?.some(item => sameModuleReference(item, input)) ?? false;
+      return { args, effect: 'write', resource: { id: `composer-reference:${id}`, version: `${referenceOwner(input)}:${selected}` } };
+    }
     if (action === 'chats.set_draft_text') {
       const draft = getChatComposer(args.sessionId);
       if (draft.revision !== args.expectedRevision) throw new Error(chatText().composerChanged);
@@ -1503,8 +1552,7 @@ async function initializeModules(): Promise<void> {
   ipcMain.handle('modules:reference', async (event, id: unknown, raw: unknown) => {
     const moduleId = verifyModuleFrame(event, id), reference = moduleReferenceInputSchema.parse(raw);
     if (reference.moduleId !== moduleId) throw new Error('Die Modulansicht darf nur eigene Referenzen an den Chat übergeben.');
-    const summary = await moduleReferences.summary(reference, uiOperationContext(event));
-    await selectModuleReference(summary);
+    await attachModuleReference(reference, uiOperationContext(event));
   });
   moduleHost.notifyEventsChanged();
 }

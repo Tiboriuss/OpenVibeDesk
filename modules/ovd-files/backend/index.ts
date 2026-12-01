@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { ModuleOperationAdapter } from '../../../electron/module-host';
 import type { CapabilityContext, WorkspaceCapabilityRegistry } from '../../../electron/workspace-capabilities';
 import { fileIdSchema, fileOpenRequestSchema, fileChooseRequestSchema, type FileChooseKind, type FileListRequest, type FileOpenRequest, type FileOpenResult, type FileReadRequest } from '../../../shared/files';
-import type { ModuleReference, ModuleReferenceSummary } from '../../../shared/references';
+import type { ModuleReference, ModuleReferenceInput, ModuleReferenceSummary } from '../../../shared/references';
 import type { WindowKind } from '../../../shared/model';
 import { FilesService } from './file-service';
 import { filesCapabilityDefinitions } from './capabilities';
@@ -19,7 +19,7 @@ export interface FilesModuleHost {
   verifySender(event: Electron.IpcMainInvokeEvent): void;
   verifyPanel(event: Electron.IpcMainInvokeEvent, kinds: WindowKind[]): void;
   selectedLocalFiles: Set<string>;
-  reference(summary: ModuleReferenceSummary): Promise<void>;
+  reference(input: ModuleReferenceInput, context: CapabilityContext): Promise<ModuleReferenceSummary>;
 }
 
 /** Optional, trusted file adapter. Main routes lifecycle; this module owns access and behavior. */
@@ -70,9 +70,8 @@ export function createFilesModule(host: FilesModuleHost) {
     return { ...summary, readable: page.readable, truncated: page.hasMore, capturedAt: page.observedAt, sourceVersion: page.revision, sourceUpdatedAt: page.modifiedAt, ...(page.text !== undefined ? { text: page.text } : {}), metadata: { path: page.path.slice(0, 1024), ...(page.path.length > 1024 ? { pathTruncated: true } : {}), name: page.name.slice(0, 200), size: page.size, format: page.format, ...(page.reason ? { reason: page.reason } : {}), textLength: page.textLength } };
   }
   async function reference(id: string, context: CapabilityContext) {
-    const summary = await getReference(id, context);
     assertActive(context);
-    await host.reference(summary);
+    const summary = await host.reference({ moduleId: 'ovd-files', type: 'file', id }, context);
     return { selected: true, reference: { moduleId: summary.moduleId, type: summary.type, id: summary.id }, title: summary.title, sent: false };
   }
   function registerCapabilities(registry: WorkspaceCapabilityRegistry) {
@@ -80,7 +79,7 @@ export function createFilesModule(host: FilesModuleHost) {
     registry.registerDefinition(filesCapabilityDefinitions['files.read'], read);
     registry.registerDefinition(filesCapabilityDefinitions['files.open'], open);
     registry.registerDefinition(filesCapabilityDefinitions['files.choose'], ({ kind }, context) => choose(kind, context));
-    registry.registerDefinition(filesCapabilityDefinitions['files.reference'], ({ id }, context) => reference(id, context));
+    registry.registerDefinition(filesCapabilityDefinitions['files.reference'], ({ id }, context) => reference(id, context), { deferDispatch: true });
   }
   function registerIpc() {
     ipcMain.on('files:view-context', (event, rawIds: unknown) => {
@@ -113,7 +112,8 @@ export function createFilesModule(host: FilesModuleHost) {
       if (!source) return { args, effect: 'write' };
       const stat = await fs.stat(source);
       const version = createHash('sha256').update(JSON.stringify([stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs])).digest('hex');
-      return { args, effect: action === 'files.list' || action === 'files.read' ? 'read' : 'write', resource: { id: createHash('sha256').update(source).digest('hex'), version } };
+      const resource = action === 'files.reference' ? JSON.stringify([context.sessionId, source]) : source;
+      return { args, effect: action === 'files.list' || action === 'files.read' ? 'read' : 'write', resource: { id: createHash('sha256').update(resource).digest('hex'), version } };
     },
     async reconcile() { return { state: 'unknown', detail: 'Für diese Ansichts- oder Referenzänderung gibt es keinen verlässlichen nachträglichen Ausführungsnachweis. Sie wird nicht automatisch wiederholt.' }; }
   };

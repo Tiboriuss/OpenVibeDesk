@@ -2,31 +2,33 @@
   "apiVersion": 1,
   "id": "sample-notes",
   "title": "Notizen",
-  "version": "0.2.0",
-  "description": "Lokale Notizen anzeigen und hinzufügen. Die Notizoberfläche und der OVD-Assistent verwenden dieselben Funktionen.",
+  "version": "0.3.0",
+  "description": "Lokale Notizen speichern, suchen und an Chatentwürfe anhängen.",
   "keywords": ["notiz", "notizen", "notes", "merken", "gedanke"],
   "locales": {
     "en": {
       "title": "Notes",
-      "description": "Save and search local notes from the Notes window or the Assistant.",
+      "description": "Save and search local notes and attach them to chat drafts.",
       "keywords": ["notes", "memo", "ideas", "thoughts"],
       "views": { "notes": { "title": "Notes" } },
       "navigation": { "notes": { "title": "Notes" } },
       "settings": { "settings": { "title": "Notes", "description": "Local storage and use of the Notes module", "keywords": ["notes", "memo", "local", "storage"] } },
+      "referenceTypes": { "note": { "title": "Note" } },
       "tools": {
-        "sample-notes.list": { "label": "List notes", "description": "List local notes or search their text. Returns a bounded page and an optional continuation offset.", "keywords": ["lookup", "retrieve"] },
-        "sample-notes.add": { "label": "Add note", "description": "Save a new local note in this module’s data directory." }
+        "sample-notes.list": { "label": "List notes", "description": "Search note text or list notes. Each result includes its reference identity for attaching to a chat draft. Follow nextOffset for more results.", "keywords": ["lookup", "retrieve"] },
+        "sample-notes.add": { "label": "Add note", "description": "Save a new local note in this module’s data directory." },
+        "sample-notes.reference": { "label": "Read note", "description": "Read a note by its stable ID. Returns its current text and revision." }
       }
     }
   },
-  "capabilities": ["sample-notes.list", "sample-notes.add"],
+  "capabilities": ["sample-notes.list", "sample-notes.add", "sample-notes.reference"],
   "permissions": ["storage.module-data"],
   "runtime": { "type": "process", "entry": "backend.cjs" },
   "tools": [
     {
       "name": "sample-notes.list",
       "label": "Notizen anzeigen",
-      "description": "Lokale Notizen auflisten oder nach Text durchsuchen. Liefert eine begrenzte Seite mit Notizen und einem optionalen Folgeoffset.",
+      "description": "Notizen nach Text durchsuchen oder auflisten. Jeder Treffer enthält seine Referenz zum Anhängen an einen Chatentwurf. Weitere Treffer über nextOffset laden.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -47,9 +49,21 @@
         "required": ["text"],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "sample-notes.reference",
+      "label": "Notiz lesen",
+      "description": "Eine Notiz anhand ihrer stabilen ID lesen. Liefert den aktuellen Text und seine Version.",
+      "parameters": {
+        "type": "object",
+        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } },
+        "required": ["id"],
+        "additionalProperties": false
+      }
     }
   ],
   "contributions": {
+    "referenceTypes": [{ "id": "note", "title": "Notiz", "snapshotTool": "sample-notes.reference" }],
     "views": [{ "id": "notes", "title": "Notizen", "entry": "notes.html", "icon": "file" }],
     "navigation": [{ "id": "notes", "title": "Notizen", "view": "notes", "icon": "file", "order": 55 }],
     "settings": [{ "id": "settings", "title": "Notizen", "description": "Lokaler Speicher und Verwendung des Notizmoduls", "keywords": ["notiz", "notizen", "notes", "speicher", "lokal"], "entry": "settings.html", "icon": "file", "order": 100 }]

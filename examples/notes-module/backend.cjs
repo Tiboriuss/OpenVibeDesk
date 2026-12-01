@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 
 const MAX_NOTES = 500;
 const MAX_TEXT = 2000;
@@ -24,6 +24,7 @@ exports.activate = async ({ moduleId, dataDirectory }) => {
   if (moduleId !== 'sample-notes' || typeof dataDirectory !== 'string' || !path.isAbsolute(dataDirectory)) throw new Error('Das Notizmodul benötigt seinen eigenen lokalen Datenspeicher.');
   await fs.mkdir(dataDirectory, { recursive: true, mode: 0o700 });
   const file = path.join(dataDirectory, 'notes.json');
+  const referenceInput = id => ({ moduleId, type: 'note', id });
   let queue = Promise.resolve();
   const serialize = task => {
     const result = queue.then(task);
@@ -40,7 +41,7 @@ exports.activate = async ({ moduleId, dataDirectory }) => {
       if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error('Der Notizspeicher ist zu groß oder ungültig.');
       const notes = JSON.parse(await handle.readFile({ encoding: 'utf8' }));
       checkSignal(signal);
-      if (!Array.isArray(notes) || notes.length > MAX_NOTES || notes.some(note => !note || typeof note.id !== 'string' || note.id.length > 100 || typeof note.text !== 'string' || !note.text.trim() || note.text.length > MAX_TEXT || typeof note.createdAt !== 'string' || !Number.isFinite(Date.parse(note.createdAt)))) throw new Error('Der Notizspeicher enthält ungültige Daten.');
+      if (!Array.isArray(notes) || notes.length > MAX_NOTES || notes.some(note => !note || typeof note.id !== 'string' || !note.id || note.id.length > 100 || typeof note.text !== 'string' || !note.text.trim() || note.text.length > MAX_TEXT || typeof note.createdAt !== 'string' || !Number.isFinite(Date.parse(note.createdAt))) || new Set(notes.map(note => note.id)).size !== notes.length) throw new Error('Der Notizspeicher enthält ungültige Daten.');
       return notes.map(({ id, text, createdAt }) => ({ id, text, createdAt }));
     } catch (error) {
       if (error.code === 'ENOENT') return [];
@@ -77,8 +78,9 @@ exports.activate = async ({ moduleId, dataDirectory }) => {
           const all = (await read(signal)).filter(note => !query || note.text.toLocaleLowerCase('de-DE').includes(query)).reverse();
           const notes = [];
           for (const note of all.slice(offset, offset + limit)) {
-            if (Buffer.byteLength(JSON.stringify([...notes, note]), 'utf8') > 24 * 1024) break;
-            notes.push(note);
+            const item = { ...note, reference: referenceInput(note.id) };
+            if (Buffer.byteLength(JSON.stringify([...notes, item]), 'utf8') > 24 * 1024) break;
+            notes.push(item);
           }
           const hasMore = offset + notes.length < all.length;
           return { notes, total: all.length, hasMore, ...(hasMore ? { nextOffset: offset + notes.length } : {}) };
@@ -93,7 +95,22 @@ exports.activate = async ({ moduleId, dataDirectory }) => {
           if (notes.length >= MAX_NOTES) throw new Error('Der Beispielspeicher ist auf 500 Notizen begrenzt.');
           const note = { id: randomUUID(), text, createdAt: new Date().toISOString() };
           await write([...notes, note], signal);
-          return { note };
+          return { note: { ...note, reference: referenceInput(note.id) } };
+        });
+      },
+      'sample-notes.reference': async (args, { signal } = {}) => {
+        objectArgs(args, ['id']);
+        if (typeof args.id !== 'string' || !args.id || args.id.length > 100) throw new Error('Ungültige Notiz-ID.');
+        return serialize(async () => {
+          const note = (await read(signal)).find(item => item.id === args.id);
+          if (!note) throw new Error('Die Notiz wurde nicht gefunden.');
+          const firstLine = Array.from(note.text.trim().split(/[\r\n]/, 1)[0].replace(/\s+/g, ' '));
+          const title = firstLine.length > 100 ? firstLine.slice(0, 99).join('') + '…' : firstLine.join('');
+          return {
+            ...referenceInput(note.id), title, mediaType: 'text/plain', icon: 'file',
+            text: note.text, readable: true, truncated: false, capturedAt: new Date().toISOString(),
+            sourceUpdatedAt: note.createdAt, sourceVersion: createHash('sha256').update(note.text).digest('hex')
+          };
         });
       }
     },

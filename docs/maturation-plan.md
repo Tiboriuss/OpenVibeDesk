@@ -59,7 +59,7 @@ These are source observations at the original baseline, with selected later prog
 | Mail synchronization | UID/UIDVALIDITY checks, bounded server queries and session memory. | Persistent cache, incremental sync, offline reads and explicit conflict handling. |
 | Files | OS-accessible paths, browse/sort/filter, paged UTF-8 reads, chat references and draft attachment handoff. | R04 bounds temporary identities and displayed pages. Large-folder enumeration cost, missing/changed source UX and a small set of everyday file actions remain. |
 | MCP | Stdio/Streamable HTTP, saved credentials, explicit tool approvals, lazy virtual sources and bounded activity. | OAuth is now implemented under R19; current protocol compatibility, broader status/recovery and bounded resource/prompt integration remain open. |
-| Module host | Manifests, approval fingerprints, process isolation, own views/settings and typed capabilities. | External reference resolution is now implemented; contract versioning and complete dirty/busy lifecycle integration remain open under R10. |
+| Module host | Manifests, approval fingerprints, process isolation, own views/settings and typed capabilities. | Module windows and the Assistant share reference resolution and draft selection. API version ranges and the dirty/busy lifecycle remain open under R10. |
 | Settings and desktop | Searchable categories, compact retained forms, account groups, adjustable OVD-Bar with entry ordering and close guards. | Consistent recovery, broader keyboard/assistive-technology coverage and finer state subscriptions. |
 | Persistence and release | Atomic workspace snapshots, credential storage and packaging scripts. | Provider diagnostics and the local encrypted vault are now implemented; versioned migrations, backup/restore and verified signed releases remain open. |
 
@@ -92,7 +92,7 @@ Sizes express relative scope, not dates: **S** is a contained change; **M** cros
 | R21a | Early P1 | M | R05 for the saved preference | Shared host language preference, initial UI coverage and optional module catalogs implemented |
 | R08 | P1 | L | R04 measurements, R05 | Incremental storage and migrations |
 | R09 | P1 | M | R05; R08 for migrated storage | Backup, restore and retention |
-| R10 | Early P1 for reference parity, P1 for lifecycle | L | R05b for the composer, R01 for operation recovery | Generic reference selection, then versioned module and lifecycle contracts |
+| R10 | Reference selection implemented, P1 for lifecycle | L | R05b for the composer, R01 for operation recovery | Finish continuation preflight, API compatibility and lifecycle reporting |
 | R11 | P1 | L | R01, R03, R05 | Everyday mail actions |
 | R12 | P1 | L | R04, R08, R09; R11 before queued mutations | Mail cache and synchronization |
 | R13 | Online paging implemented, P1/P2 for remaining search and conversations | M | R12 for offline search | Finish filter coverage, then offline search and conversations |
@@ -107,9 +107,9 @@ Sizes express relative scope, not dates: **S** is a contained change; **M** cros
 
 **Priority review, 26 November 2026.** R06a and the R07a transport assessment shipped in v0.1.13. R07b is implemented on the existing client. R06b now covers direct host and agent settings calls, title-bar controls, an Apple Silicon upgrade check, Mail reader images and links, and microphone access during Chat dictation. The remaining IPC families and packaged Electron fuse checks still gate M1. R07c remains the next MCP package.
 
-R13 online paging uses the server and is independent of the offline Mail cache. The next module-author improvement, R10, gives company modules the same reference selection through Chat that their own windows already offer. [Mail paging](#r13-mail-search-lists-and-conversations) · [Reference preparation](#r10-complete-the-existing-module-contract)
+R13 online paging uses the server and is independent of the offline Mail cache. R10 lets company modules use the same resource identity when attaching a reference from their own window or through Chat. [Mail paging](#r13-mail-search-lists-and-conversations) · [Reference preparation](#r10-complete-the-existing-module-contract)
 
-**Priority decision, 1 December 2026.** R13 online paging is implemented in the development checkout. R10 reference selection is the next module-author workflow. Apply the R18 interaction rules to each affected view. The next accessibility check spans one real task in VoiceOver on macOS and Narrator on Windows, from finding a resource to referencing it in Chat and returning to the list. Record the platform and actual result separately. The remaining M1 host-boundary work retains its existing priority.
+**Priority decision, 1 December 2026.** R13 online paging is implemented in the development checkout. R10 reference selection is also implemented in the checkout. Its remaining work includes validating instruction references before creating a continuation branch. Apply the R18 interaction rules to each affected view. The next accessibility check spans one real task in VoiceOver on macOS and Narrator on Windows, from finding a resource to referencing it in Chat and returning to the list. Record the platform and actual result separately. The remaining M1 host-boundary work retains its existing priority.
 
 ## Work packages
 
@@ -293,8 +293,10 @@ Version the host API and declare supported compatibility ranges. Define input/ou
 
 **Reference/skill review follow-ups — 29 October 2026:**
 
-- **Early P1.** A module window can attach its own resource to Chat. The Assistant can edit draft text and select a chat or file through existing tools, but lacks the general module-reference action. Use the host's existing selection and owning-module resolver for both routes. With the Notes example, select the same note through the module window and lazy tool discovery and compare the visible chip and restored draft. Selecting an instruction reference takes effect only on a later explicit submission. [Host selection](../electron/main.ts) · [Assistant capabilities](../modules/ovd-assistant/module.json) · [Files capabilities](../modules/ovd-files/module.json)
+- **Reference selection · implemented in the development checkout.** The installed module window passes its resource identity through `ovd:reference`. Chat discovers `chats.attach_reference` and passes the same identity. The owning module supplies the chip metadata and the host adds the reference to the unsent draft. An instruction reference takes effect on a later explicit submission. [Host selection](../electron/main.ts) · [Assistant capabilities](../modules/ovd-assistant/module.json) · [Local Notes example](../examples/notes-module/README.md)
 - Validate an original request's instruction references before creating/selecting a continuation branch, or remove that branch on preflight failure. Currently a changed, deleted or disabled skill is rejected before a provider call but can leave an empty continuation chat.
+
+**Reference selection check, 1 December 2026.** An isolated macOS Electron profile used the local Notes example to attach the workshop lift note from the module window to one draft and through Assistant discovery to another. Both chips contained the same module, type, note ID and display summary. Switching chats during the tool call kept the selection in the originating chat. A fresh Electron process restored both draft texts and chips with the same revisions. With an instruction-type fixture, only the user's later submission included the instruction snapshot. [Try both routes](../examples/notes-module/README.md)
 
 Keep code-fingerprint approval, per-module data ownership, frozen tool offers and lazy discovery. Return useful invalid-manifest and compatibility diagnostics. Separate runtime-failed state from invalid-package state, and expose controlled restart/rescan through one UI/Assistant service. Split large built-in adapters along actual domain services as they change; avoid a wholesale rewrite. Maintain a small UI-action-to-capability matrix in the contribution guide.
 

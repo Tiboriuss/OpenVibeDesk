@@ -6,6 +6,9 @@
 <title data-en="Notes">Notizen</title>
 <style>
 :root{font:13px system-ui,sans-serif;color:#18253c;background:#f4f6fa}*{box-sizing:border-box}body{margin:0}main{max-width:780px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px}h1{font-size:20px;margin:0 0 5px}p{margin:0;color:#52637b;line-height:1.6}button,input,textarea{font:inherit}button{cursor:pointer;border:1px solid #d6deea;border-radius:7px;padding:8px 12px;background:white;color:#48379f;font-weight:600}button:disabled{opacity:.6;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #9989ed;outline-offset:2px}.note-editor{border:1px solid #d6deea;border-radius:10px;background:white;padding:14px;margin-bottom:22px}label{display:block;font-weight:650;margin-bottom:8px}textarea{display:block;width:100%;resize:vertical;min-height:92px;border:0;outline:0;padding:0;color:#18253c;line-height:1.6}.note-editor>div{display:flex;gap:12px;align-items:center;justify-content:space-between;border-top:1px solid #edf0f5;margin-top:12px;padding-top:10px}small{font-size:11px;color:#52637b}#save{background:#6555c7;color:white;border-color:#6555c7}.search{display:flex;gap:12px;align-items:center;margin-bottom:12px}.search input{flex:1;min-width:0;border:1px solid #d6deea;border-radius:8px;padding:10px;background:white}.search span{color:#52637b;font-size:11px;white-space:nowrap}ul{list-style:none;padding:0;margin:0}li{padding:15px;border:1px solid #d6deea;border-radius:9px;background:white;margin-bottom:9px}li p{color:#18253c;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:9px}time{font-size:11px;color:#52637b}.feedback{min-height:22px;margin-bottom:9px;font-size:12px}.feedback.error{color:#a52d42}.empty{padding:25px;text-align:center;border:1px dashed #d6deea;border-radius:9px;color:#52637b}#more{width:100%;margin-top:5px}footer{font-size:11px;color:#52637b;line-height:1.6;margin-top:20px}@media(max-width:480px){main{padding:16px}header{align-items:flex-start}.search{flex-wrap:wrap}.search input{flex-basis:100%}}
+
+.note-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.note-actions button{min-height:28px;padding:4px 9px}
 </style>
 </head>
 <body>
@@ -22,12 +25,12 @@
 <script>
 'use strict';
 const pending = new Map();
-function invoke(tool, args) {
+function requestHost(message) {
   return new Promise((resolve, reject) => {
     const requestId = crypto.randomUUID();
     const timer = setTimeout(() => { pending.delete(requestId); reject(new Error(t('Die Antwort ist ausgeblieben. Bitte die Liste aktualisieren, bevor du die Aktion erneut startest.', 'No response. Refresh the list before repeating the action.'))); }, 70000);
     pending.set(requestId, { resolve, reject, timer });
-    parent.postMessage({ type: 'ovd:invoke', requestId, tool, args }, '*');
+    parent.postMessage({ ...message, requestId }, '*');
   });
 }
 addEventListener('message', event => {
@@ -45,6 +48,7 @@ const more = document.getElementById('more'), save = document.getElementById('sa
 let nextOffset, version = 0, searchTimer, total, locale = 'de';
 const labels = [...document.querySelectorAll('[data-en]')].map(element => ({ element, de: element.textContent, en: element.dataset.en }));
 function t(de, en) { return locale === 'en' ? en : de; }
+function labelAttach(button) { button.textContent = t('An Chat anhängen', 'Attach to chat'); }
 function formatDate(date) { date.textContent = new Date(date.dateTime).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }); }
 function updateSummary() {
   if (total !== undefined) count.textContent = new Intl.NumberFormat(locale).format(total) + ' ' + (total === 1 ? t('Notiz', 'note') : t('Notizen', 'notes'));
@@ -61,6 +65,7 @@ addEventListener('message', event => {
   search.placeholder = t('Notizen durchsuchen …', 'Search notes…');
   list.setAttribute('aria-label', t('Gespeicherte Notizen', 'Saved notes'));
   list.querySelectorAll('time').forEach(formatDate);
+  list.querySelectorAll('.note-actions button').forEach(labelAttach);
   updateSummary();
 });
 parent.postMessage({ type: 'ovd:get-locale' }, '*');
@@ -70,13 +75,24 @@ function append(note) {
   const text = document.createElement('p'); text.textContent = note.text;
   const date = document.createElement('time'); date.dateTime = note.createdAt;
   formatDate(date);
-  item.append(text, date); list.append(item);
+  const attach = document.createElement('button'); attach.type = 'button'; labelAttach(attach);
+  attach.setAttribute('aria-description', Array.from(note.text.trim().split(/[\r\n]/, 1)[0]).slice(0, 100).join(''));
+  attach.addEventListener('click', async () => {
+    attach.disabled = true;
+    try {
+      await requestHost({ type: 'ovd:reference', reference: note.reference });
+      message(t('Notiz an den Chatentwurf angehängt.', 'Note attached to the chat draft.'));
+    } catch (error) { message(error.message, true); }
+    finally { attach.disabled = false; }
+  });
+  const actions = document.createElement('div'); actions.className = 'note-actions'; actions.append(date, attach);
+  item.append(text, actions); list.append(item);
 }
 async function load(appendPage = false) {
   const requestVersion = ++version;
   more.disabled = true; message(t('Notizen werden geladen …', 'Loading notes…'));
   try {
-    const result = await invoke('sample-notes.list', { query: search.value.trim(), offset: appendPage ? nextOffset || 0 : 0, limit: 20 });
+    const result = await requestHost({ type: 'ovd:invoke', tool: 'sample-notes.list', args: { query: search.value.trim(), offset: appendPage ? nextOffset || 0 : 0, limit: 20 } });
     if (requestVersion !== version) return;
     if (!appendPage) list.replaceChildren();
     result.notes.forEach(append); nextOffset = result.nextOffset;
@@ -92,7 +108,7 @@ save.addEventListener('click', async () => {
   if (!text || save.disabled) return;
   save.disabled = true; field.disabled = true; message(t('Notiz wird gespeichert …', 'Saving note…'));
   try {
-    await invoke('sample-notes.add', { text });
+    await requestHost({ type: 'ovd:invoke', tool: 'sample-notes.add', args: { text } });
     field.value = ''; updateSummary();
     clearTimeout(searchTimer); search.value = ''; await load();
   } catch (error) { message(error.message, true); }

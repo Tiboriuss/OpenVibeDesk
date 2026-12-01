@@ -1,4 +1,5 @@
 import { updateVersionSchema } from '../shared/app-updates';
+import { moduleReferenceInputSchema } from '../shared/references';
 import { chatSessionListRequestSchema } from '../shared/sessions';
 import type { BrowserWindow } from 'electron';
 import { z } from 'zod';
@@ -42,6 +43,7 @@ export const capabilitySchemas = {
   'chats.use_model': z.object({ tier: z.enum(['smart', 'simple']) }).strict(),
   'chats.open': z.object({ sessionId: id }).strict(),
   'chats.rename': z.object({ sessionId: id, title: z.string().trim().min(1).max(120) }).strict(),
+  'chats.attach_reference': moduleReferenceInputSchema,
   'chats.reference': z.object({ sessionId: id }).strict(),
   'chats.fork': z.object({ messageId: id, replacementText: z.string().trim().min(1).max(20000).optional() }).strict(),
   'chats.reformulate': z.object({ messageId: id, sessionId: id.optional(), tier: z.enum(['smart', 'simple']).optional() }).strict(),
@@ -114,6 +116,7 @@ const metadata: Record<CoreCapabilityName, CapabilityMetadata> = {
   'chats.use_model': { label: 'Chatmodell auswählen', description: 'Wähle für die nächsten Nachrichten das eingerichtete intelligente (smart) oder einfache (simple) Modell im Chat. Eine bereits laufende Antwort verwendet weiterhin ihr ursprüngliches Modell.', needsUserInteraction: false },
   'chats.open': { label: 'Chat öffnen', description: 'Wähle einen bestehenden Workspace-Chat aus und öffne ihn.', needsUserInteraction: false },
   'chats.rename': { label: 'Chat umbenennen', description: 'Ändere den Titel eines bestehenden Chats.', needsUserInteraction: false },
+  'chats.attach_reference': { label: 'Modulreferenz anhängen', description: 'Hänge die vom Quellmodul gelieferte Referenz (moduleId, type, id) an den ungesendeten Entwurf dieses Chats an. Finde die Ressource bei Bedarf mit den Werkzeugen ihres Moduls. Der Nutzer sieht die Auswahl und kann sie entfernen. Der Inhalt gilt erst beim späteren Senden.', needsUserInteraction: false },
   'chats.reference': { label: 'Chat referenzieren', description: 'Wähle einen bestehenden anderen Chat als Kontext für den aktuellen Chat aus.', needsUserInteraction: false },
   'chats.fork': { label: 'Chat abzweigen', description: 'Erstelle aus einer bestehenden Nachricht eine Chat-Abzweigung; ein optionaler neuer Text bleibt bearbeitbar.', needsUserInteraction: false },
   'chats.reformulate': { label: 'Antwort neu formulieren', description: 'Formuliere eine gespeicherte Assistentenantwort aus ihren damaligen Ergebnisbelegen neu, ohne Werkzeuge oder erneute Aktionen, auch bei Ohne Abfragen. messageId aus chats.read; optional Quell-sessionId und Modell-tier. Alte Antworten ohne abgeschlossene Belege werden abgewiesen. Während eines Agentenlaufs wird die Neuformulierung nur vorgemerkt und nach erfolgreichem Abschluss gestartet; Stopp, Fehler oder Limit verwirft sie. Kein Fortsetzen oder erneutes Ausführen des ursprünglichen Auftrags.', needsUserInteraction: false },

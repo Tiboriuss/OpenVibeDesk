@@ -108,6 +108,8 @@ Open the same conversation from **Chats** to continue typing where you left off.
 
 You can also ask the Assistant to prepare text for a specific chat. Open that chat to review, edit and send it.
 
+With a module that supports references, try “Attach the note about the workshop lift to my next message.” The reference appears beside the input in the chat where you asked. You can also attach it from the module window. Both selections survive a restart and you can remove the reference before sending. [Try the local Notes example](../examples/notes-module/README.md)
+
 ### Reformulate an answer
 
 Use **Reformulate answer** (**Antwort neu formulieren**) beside an assistant answer to create a new branch from its saved results. The branch is marked **Reformulated · no actions** (German: **Neu formuliert · keine Aktionen**). OVD sends the recorded context to the selected model to rewrite the answer; it does not run tools or reread source mail, files or integrations. **Without confirmations** does not change this behavior.
