@@ -30,21 +30,3 @@ export const moduleDialogs = {
     eventPending: 'Ereignisverarbeitung wartet auf Bestätigung.'
   }
 } satisfies Record<UiLocale, object>;
-
-// Registry details may include vendor or OS errors. Keep unknown messages verbatim.
-const englishReasons: Record<string, string> = {
-  'Das Modul ist deaktiviert.': 'The module is disabled.',
-  'Dieses Modul wurde erkannt. Seine Ausführung benötigt eine ausdrückliche Freigabe.': 'Approve this module to run it.',
-  'Die Ausführung benötigt eine ausdrückliche Freigabe.': 'Approve this module to run it.',
-  'Für dieses Modul ist kein passender vertrauenswürdiger Hostadapter verfügbar.': 'No trusted host adapter is available for this module.',
-  'Mindestens eine deklarierte Modulfunktion ist in dieser OVD-Version nicht angebunden.': 'This version of OVD does not provide all the tools declared by the module.',
-  'Diese Modul-API-Version wird von OVD nicht unterstützt.': 'OVD does not support this module API version.',
-  'Das Modulverzeichnis konnte nicht gelesen werden.': 'Could not read the module directory.',
-  'module.json enthält ungültiges JSON.': 'module.json contains invalid JSON.',
-  'Das Modulmanifest entspricht nicht dem OVD-Modulvertrag.': 'The manifest does not match the OVD module contract.',
-  'Das Modul konnte nicht geladen werden.': 'Could not load the module.'
-};
-
-export function moduleStatusReason(reason: string, locale: UiLocale): string {
-  return locale === 'en' ? englishReasons[reason] ?? reason : reason;
-}

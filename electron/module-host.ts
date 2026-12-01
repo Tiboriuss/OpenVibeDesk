@@ -1,4 +1,5 @@
-import { moduleDialogs, moduleStatusReason } from './module-copy';
+import { moduleDialogs } from './module-copy';
+import { moduleStatusReason } from '../shared/module-status-copy';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -825,7 +826,7 @@ export class ModuleHost {
       if (previous) await this.registry.verifyUnchanged(id);
       const candidate = await this.registry.inspectUserModule(input.stagedDirectory, id);
       signal?.throwIfAborted();
-      if (previous) {
+      if (previous && previous.module.status !== 'incompatible') {
         await this.options.beforeDisable(id);
         signal?.throwIfAborted();
         this.registry.fail(id, 'Das Modul wird aktualisiert.'); retired = true;
@@ -840,7 +841,7 @@ export class ModuleHost {
       await fs.rename(input.stagedDirectory, target); placed = true;
       const installed = await this.registry.inspectUserModule(target, id);
       if (installed.fingerprint !== candidate.fingerprint) throw new Error('Das Paket wurde während der Installation verändert.');
-      if (previous?.module.status === 'disabled') { installed.module.status = 'disabled'; installed.module.reason = 'Das aktualisierte Modul bleibt deaktiviert. Beim Aktivieren ist eine neue Freigabe erforderlich.'; }
+      if (this.config.disabled.includes(id)) { installed.module.status = 'disabled'; installed.module.reason = 'Das aktualisierte Modul bleibt deaktiviert. Beim Aktivieren ist eine neue Freigabe erforderlich.'; }
       signal?.throwIfAborted();
       const approvals = { ...this.config.approvals }; delete approvals[id];
       const eventSubscriptions = { ...this.config.eventSubscriptions }; delete eventSubscriptions[id];
@@ -881,7 +882,7 @@ export class ModuleHost {
     if (!parsed.success || parsed.data.moduleId.startsWith('ovd-')) return;
     const { moduleId, backup, fingerprint, previousFingerprint } = parsed.data, target = path.join(this.options.userRoot, moduleId), saved = backup ? path.join(this.options.userRoot, backup) : undefined;
     let targetFingerprint: string | undefined, targetExists = false;
-    try { await fs.lstat(target); targetExists = true; targetFingerprint = (await new ModuleRegistry().inspectUserModule(target, moduleId)).fingerprint; }
+    try { await fs.lstat(target); targetExists = true; targetFingerprint = (await this.registry.identifyUserPackage(target, moduleId)).fingerprint; }
     catch { /* A missing or invalid target is never treated as a committed installation. */ }
     const committed = targetFingerprint === fingerprint && await this.options.packageCommitted?.(moduleId, fingerprint) === true;
     if (committed) {
@@ -890,7 +891,7 @@ export class ModuleHost {
       // A journal may precede the first rename, or remain after a successful rollback.
       if (targetFingerprint !== previousFingerprint || !previousFingerprint) {
         try {
-          const old = await new ModuleRegistry().inspectUserModule(saved, moduleId);
+          const old = await this.registry.identifyUserPackage(saved, moduleId);
           if (previousFingerprint && old.fingerprint !== previousFingerprint) return;
           // Do not erase files manually changed while OVD was stopped.
           if (targetExists && targetFingerprint !== fingerprint) return;

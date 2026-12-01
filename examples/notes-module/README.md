@@ -2,7 +2,7 @@
 
 [Documentation](../../docs/README.md) · [Building modules](../../CONTRIBUTING.md#building-modules) · [Repository distribution](../../docs/module-repositories.md) · [Architecture](../../docs/architecture.md)
 
-This small, self-contained example needs no additional packages. It is not one of OVD's automatically loaded built-in modules.
+This example declares host API revision 2 for the shared Chat attachment action. Use the current OVD development checkout to try it. It is not one of OVD's automatically loaded built-in modules.
 
 ## Try it
 

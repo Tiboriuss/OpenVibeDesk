@@ -6,7 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { moduleRepositoryInputSchema, repositoryCatalogSchema, repositoryInstallInputSchema, repositoryModuleIdSchema, repositoryVersionSchema, type ModuleRepositoryInput, type RepositoryCatalog, type RepositoryCatalogModule, type RepositoryInstallInput, type RepositoryInstallResult, type RepositoryModule, type RepositoryState } from '../shared/module-repositories';
 import type { ModuleInfo } from '../shared/modules';
-import { ModuleRegistry, type ModuleRuntimeRecord } from './modules';
+import { MODULE_API_VERSION, ModuleRegistry, type ModuleRuntimeRecord } from './modules';
 
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
 const MAX_PACKAGE_BYTES = 16 * 1024 * 1024;
@@ -17,7 +17,7 @@ const receiptSchema = z.object({ sourceId: z.string().uuid(), sourceUrl: z.strin
 const configSchema = z.object({ version: z.literal(1), sources: z.array(sourceSchema).max(50), installations: z.record(repositoryModuleIdSchema, receiptSchema) }).strict();
 type StoredSource = z.infer<typeof sourceSchema>;
 type StoredConfig = z.infer<typeof configSchema>;
-type CatalogSnapshot = { catalog?: RepositoryCatalog; rootTree?: string; status: 'unloaded' | 'loading' | 'ready' | 'error'; error?: string; checkedAt?: string };
+type CatalogSnapshot = { catalog?: RepositoryCatalog; rootTree?: string; incompatible?: Map<string, string>; status: 'unloaded' | 'loading' | 'ready' | 'error'; error?: string; checkedAt?: string };
 type GitTree = { path: string; mode: string; type: string; sha: string; size?: number }[];
 
 export interface RepositorySecrets { get(key: string): Promise<string | null>; set(key: string, value: string): Promise<void>; delete(key: string): Promise<void>; }
@@ -96,10 +96,13 @@ export class ModuleRepositoryService {
   private moduleSummary(source: StoredSource, entry: RepositoryCatalogModule): RepositoryModule {
     const installed = this.options.getInstalled(entry.id), receipt = Object.hasOwn(this.config.installations, entry.id) ? this.config.installations[entry.id] : undefined;
     const summary: RepositoryModule = { sourceId: source.id, id: entry.id, title: entry.title, description: entry.description, version: entry.version, apiVersion: entry.apiVersion, status: 'available', ...(installed ? { installedVersion: installed.module.version } : {}) };
-    if (entry.apiVersion !== 1) return { ...summary, status: 'incompatible', reason: 'Diese Modul-API-Version wird von OVD nicht unterstützt.' };
+    if (entry.apiVersion !== MODULE_API_VERSION) return { ...summary, status: 'incompatible', reason: 'Diese Modul-API-Version wird von OVD nicht unterstützt.' };
+    const incompatibility = this.snapshots.get(source.id)?.incompatible?.get(entry.id);
+    if (incompatibility) return { ...summary, status: 'incompatible', reason: incompatibility };
     if (installed) {
       if (installed.module.source !== 'user' || !receipt || normalizeRepositoryUrl(receipt.sourceUrl).url !== source.url || receipt.sourceId !== source.id || installed.fingerprint !== receipt.fingerprint || path.resolve(installed.rootPath) !== path.resolve(this.options.userRoot, entry.id)) return { ...summary, status: 'conflict', reason: 'Diese Modul-ID ist bereits lokal oder aus einer anderen Quelle installiert bzw. wurde lokal verändert.' };
       const order = compareVersions(entry.version, installed.module.version);
+      if (order === 0 && installed.module.status === 'incompatible') return { ...summary, status: 'incompatible', reason: installed.module.reason };
       return { ...summary, status: order > 0 ? 'update' : 'installed', ...(order < 0 ? { reason: 'Lokal ist bereits eine neuere Version installiert.' } : {}) };
     }
     return summary;
@@ -294,9 +297,15 @@ export class ModuleRepositoryService {
           await fs.writeFile(target, bytes, { flag: 'wx', mode: 0o600 });
         }
         // Validation reads metadata and fingerprints files; it never executes package code.
-        const record = await new ModuleRegistry().inspectUserModule(stage, entry.id);
-        if (record.module.status !== 'approval_required' || record.module.version !== entry.version || record.module.apiVersion !== entry.apiVersion) throw new Error('Das Paket ist ungültig oder Modul-ID, Version und API-Version stimmen nicht mit dem Katalog überein.');
-        const receipt = { sourceId: source.id, sourceUrl: source.url, version: entry.version, fingerprint: record.fingerprint };
+        const { module, fingerprint } = await new ModuleRegistry().identifyUserPackage(stage, entry.id);
+        if (module.version !== entry.version || module.apiVersion !== entry.apiVersion) throw new Error('Das Paket ist ungültig oder Modul-ID, Version und API-Version stimmen nicht mit dem Katalog überein.');
+        if (module.status === 'incompatible' && module.reason) {
+          // The v1 catalog omits hostApi; remember only what the verified manifest declared.
+          (snapshot.incompatible ??= new Map()).set(module.id, module.reason);
+          throw new Error(module.reason);
+        }
+        if (module.status !== 'approval_required') throw new Error(module.reason ?? 'Dieses Modulpaket kann nicht aktiviert werden.');
+        const receipt = { sourceId: source.id, sourceUrl: source.url, version: entry.version, fingerprint };
         const result = await this.options.installPackage({ moduleId: entry.id, stagedDirectory: stage, ...(installed ? { expectedFingerprint: installed.fingerprint } : {}), commit: () => this.persist({ ...this.config, installations: { ...this.config.installations, [entry.id]: receipt } }) }, requestSignal);
         return { moduleId: entry.id, version: entry.version, status: result.status === 'disabled' ? 'disabled' as const : 'approval_required' as const };
       } finally { await fs.rm(stage, { recursive: true, force: true }).catch(() => {}); }

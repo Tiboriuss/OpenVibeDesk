@@ -44,12 +44,13 @@ import { getNavigationEntries, mergeNavigationOrder, migrateNavigationOrder, ord
 import { MAX_MODULE_REFERENCES, moduleReferenceInputSchema, moduleReferenceSchema, moduleReferenceSummarySchema, type ModuleReference, type ModuleReferenceInput, type ModuleReferenceSummary } from '../shared/references';
 import { characterEnd, readChatHistory } from './chat-history';
 import { ModuleHost } from './module-host';
+import { moduleStatusReason } from '../shared/module-status-copy';
 import { ModuleRepositoryService, normalizeRepositoryUrl } from './module-repositories';
 import { moduleRepositoryInputSchema, repositoryInstallInputSchema } from '../shared/module-repositories';
 import { z } from 'zod';
 import { attentionAcknowledgementSchema } from '../shared/module-attention';
 import { streamCompletion } from './stream';
-import type { AiConfig, ChatMessage, EmailReference, EmailReferenceSummary, FileListing, Mail, SelectedFile, WindowKind, WorkspaceState, AgentRunLimit, ReformulateChatOptions } from '../shared/model';
+import type { AiConfig, ChatMessage, ChatSession, EmailReference, EmailReferenceSummary, FileListing, Mail, SelectedFile, WindowKind, WorkspaceState, AgentRunLimit, ReformulateChatOptions } from '../shared/model';
 import type { MailModule } from '../modules/ovd-mail/backend';
 import type { FilesModule } from '../modules/ovd-files/backend';
 import type { McpModule } from '../modules/ovd-mcp/backend';
@@ -905,15 +906,15 @@ function registerWorkspaceCapabilities(): void {
     return { reformulated: true, actionsEnabled: false, sessionId: currentState.activeSessionId };
   });
   workspaceCapabilities.register('chats.continue', async ({ messageId, sessionId, tier }, context) => {
-    continuationSource(messageId, sessionId);
-    const options: ReformulateChatOptions = { tier: tier ?? 'smart', ...(sessionId ? { sessionId } : {}) };
+    const source = continuationSource(messageId, sessionId ?? context.sessionId);
+    const options: ReformulateChatOptions = { tier: tier ?? 'smart', sessionId: source.session.id };
     if (context.origin === 'agent' && chatBusy) {
       if (pendingContinuation || pendingReformulation) throw new Error(chatText().changeAlreadyQueued);
       pendingContinuation = { messageId, options };
       return { queued: true, message: chatText().queuedContinuation };
     }
-    await continueChat(messageId, options);
-    return { continued: true, sessionId: currentState.activeSessionId };
+    const target = await continueChat(messageId, options, context.sessionId);
+    return { continued: true, sessionId: target };
   });
   workspaceCapabilities.register('operations.get_run', ({ messageId, sessionId, offset = 0, limit = 20 }) => {
     const summary = getChatRun(messageId, sessionId);
@@ -1024,12 +1025,12 @@ function registerWorkspaceCapabilities(): void {
     const complete = sources.every(item => item.status === 'ready');
     const modules = state.modules.filter(item => (!sourceId || item.sourceId === sourceId) && terms.every(term => `${item.id} ${item.title} ${item.description}`.toLocaleLowerCase('de-DE').includes(term)));
     const hasMore = offset + limit < modules.length;
-    const page = modules.slice(offset, offset + limit);
+    const page = modules.slice(offset, offset + limit).map(item => item.reason ? { ...item, reason: moduleStatusReason(item.reason, uiLocale()) } : item);
     return { untrusted: true, complete, modules: page, sources: sources.filter(item => !page.length || page.some(module => module.sourceId === item.id)).slice(0, 20).map(({ id, title, status, checkedAt, error }) => ({ id, title, status, checkedAt, error })), ...(complete ? {} : { warning: 'Mindestens eine Quelle ist nicht aktuell geladen. Frühere Einträge können veraltet sein. Quellenstatus mit modules.repositories_list lesen und Kataloge aktualisieren.' }), hasMore, ...(hasMore ? { nextOffset: offset + limit } : {}) };
   });
   workspaceCapabilities.register('modules.repository_install', async (input, context) => {
     const state = moduleRepositories!.list(), item = state.modules.find(item => item.sourceId === input.sourceId && item.id === input.moduleId && item.version === input.version);
-    if (!item || !['available', 'update'].includes(item.status)) throw new Error(item?.reason ?? 'Bitte zuerst den aktuellen Modulkatalog laden und eine installierbare Version auswählen.');
+    if (!item || !['available', 'update'].includes(item.status)) throw new Error(item?.reason ? moduleStatusReason(item.reason, uiLocale()) : 'Bitte zuerst den aktuellen Modulkatalog laden und eine installierbare Version auswählen.');
     const source = state.sources.find(source => source.id === input.sourceId)!;
     if (!await confirmCapability(context, item.status === 'update' ? native().updateModule : native().installModule, `${item.title} · ${item.version}\n${native().source}: ${source.url}\n${native().approvalRequired}`)) return { status: 'cancelled' };
     return moduleRepositories!.install(input, context.signal);
@@ -1084,28 +1085,46 @@ async function reconcileChatAction(rawActionId: unknown, context?: CapabilityCon
   else await operationJournal.finishAction(action.id, action.attemptId, { status: 'uncertain', effect: action.binding.effect === 'read' ? 'none' : 'unknown', detail: result.detail ?? chatText().unknownOutcome });
   return summary();
 }
-async function continueChat(rawMessageId: unknown, rawOptions: unknown): Promise<void> {
+/** Only instruction references must still agree with their approved live source. */
+async function validateContinuationInstruction(saved: ModuleReference, sessionId: string, signal: AbortSignal): Promise<void> {
+  const title = saved.title || saved.id;
+  const owner = moduleHost?.getModule(saved.moduleId)?.title || saved.moduleId;
+  if (!moduleHost?.isReady(saved.moduleId)) throw new Error(chatText().instructionModuleUnavailable(title, owner));
+  let current: ModuleReference;
+  try {
+    current = await moduleReferences.snapshot({ moduleId: saved.moduleId, type: saved.type, id: saved.id },
+      { origin: 'ui', signal, sessionId, owner: panels.get('chat') });
+  } catch {
+    signal.throwIfAborted();
+    throw new Error(chatText().instructionUnreadable(title, owner));
+  }
+  if (current.usage !== 'instructions' || current.sourceVersion !== saved.sourceVersion || current.text !== saved.text) {
+    throw new Error(chatText().instructionChanged(title));
+  }
+}
+async function continueChat(rawMessageId: unknown, rawOptions: unknown, selectedFrom = currentState.activeSessionId): Promise<string> {
   const options = reformulateChatOptionsSchema.parse(rawOptions);
   if (chatBusy) throw new Error(chatText().busy);
   if (currentState.ai?.workspaceTools === false) throw new Error(chatText().needTools);
   const source = continuationSource(rawMessageId, options.sessionId);
   const unknown = operationJournal.listActions(source.run.rootRunId).find(action => action.status === 'running' || action.effect === 'unknown');
   if (unknown) throw new Error(chatText().verifyFirst(unknown.label));
-  const now = new Date().toISOString(), sessionId = crypto.randomUUID();
+  const now = new Date().toISOString();
   const messages = source.session.messages.slice(0, source.userIndex).map(message => ({ ...message, id: crypto.randomUUID() }));
-  const session = { id: sessionId, title: `${source.session.title.slice(0, 100)} (${chatText().continued})`, createdAt: now, updatedAt: now, historyStart: Math.min(source.session.historyStart, messages.length), messages };
-  const config = currentState.ai;
-  if (!config || !(options.tier === 'smart' ? config.smartModel : config.simpleModel)) throw new Error(chatText().setupModel);
-  commit({ ...currentState, sessions: [session, ...currentState.sessions], activeSessionId: sessionId, chat: messages });
-  await openPanel('chat');
-  await sendChat(source.user.text, undefined, { tier: options.tier, sessionId }, source);
+  const branch: ChatSession = { id: crypto.randomUUID(), title: `${source.session.title.slice(0, 100)} (${chatText().continued})`, createdAt: now, updatedAt: now, historyStart: Math.min(source.session.historyStart, messages.length), messages };
+  await sendChat(source.user.text, undefined, { tier: options.tier }, { ...source, branch, selectedFrom });
+  return branch.id;
 }
 
 /** Save the accepted message, cleared composer revision and event recipients in one database transaction.
  * Keep the old draft visible/authoritative during I/O. Other writes wait until the result is known. */
-async function acceptChatRequest(sessionId: string, user: ChatMessage, assistant: ChatMessage, composerRevision: number | undefined, events: readonly ModuleEventPublication[]) {
+async function acceptChatRequest(sessionId: string, user: ChatMessage, assistant: ChatMessage, composerRevision: number | undefined, events: readonly ModuleEventPublication[], branch?: { session: ChatSession; selectedFrom: string }) {
   const original = currentState;
   const update = (state: WorkspaceState) => {
+    // Publish a continuation and its first accepted exchange together. Keep a
+    // different chat selected if the user navigated while checking or saving.
+    if (branch) state = { ...state, sessions: [branch.session, ...state.sessions],
+      activeSessionId: state.activeSessionId === branch.selectedFrom ? sessionId : state.activeSessionId };
     const next = updateSessionMessages(state, sessionId, messages => [...messages, user, assistant], user.timestamp);
     if (composerRevision === undefined) return next;
     const receipt = storedChatComposer(state, sessionId)?.legacyReceipt;
@@ -1127,7 +1146,7 @@ async function acceptChatRequest(sessionId: string, user: ChatMessage, assistant
   try { await finish; } finally { acceptingChat = undefined; }
 }
 
-async function sendChat(text: unknown, emailRef: unknown, rawOptions: unknown, continuation?: ReturnType<typeof continuationSource>): Promise<void> {
+async function sendChat(text: unknown, emailRef: unknown, rawOptions: unknown, continuation?: ReturnType<typeof continuationSource> & { branch: ChatSession; selectedFrom: string }): Promise<void> {
   if (typeof text !== 'string' || !text.trim() || text.length > 20_000) throw new Error('Invalid message');
   if (emailRef !== undefined) validateEmailReferenceId(emailRef);
   if (chatBusy) throw new Error(chatText().busy);
@@ -1136,10 +1155,10 @@ async function sendChat(text: unknown, emailRef: unknown, rawOptions: unknown, c
   const options = chatOptionsSchema.parse(rawOptions);
   if (options.clientRequestId && currentState.sessions.some(session => session.messages.some(message => message.clientRequestId === options.clientRequestId))) throw new Error(chatText().acceptedAlready);
   if (!config || !(options.tier === 'smart' ? config.smartModel : config.simpleModel)) throw new Error(chatText().setupModel);
-  const sessionId = currentState.activeSessionId;
-  if (options.sessionId && options.sessionId !== sessionId) throw new Error(chatText().chatChanged);
-  const chatSession = currentState.sessions.find(s => s.id === sessionId);
+  if (options.sessionId && options.sessionId !== currentState.activeSessionId) throw new Error(chatText().chatChanged);
+  const chatSession = continuation?.branch ?? currentState.sessions.find(s => s.id === currentState.activeSessionId);
   if (!chatSession) throw new Error(chatText().chatMissing);
+  const sessionId = chatSession.id;
   const sessionRef = options.sessionRefId ? snapshotSessionReference(currentState, options.sessionRefId, sessionId, undefined, uiLocale()) : undefined;
   const message = text.trim();
   if (options.composerRevision !== undefined) {
@@ -1189,8 +1208,7 @@ async function sendChat(text: unknown, emailRef: unknown, rawOptions: unknown, c
     if (continuation) {
       for (const saved of user.references ?? []) {
         if (saved.usage !== 'instructions') continue;
-        const current = await moduleReferences.snapshot({ moduleId: saved.moduleId, type: saved.type, id: saved.id }, { origin: 'ui', signal: controller.signal, sessionId, owner: panels.get('chat') });
-        if (current.usage !== 'instructions' || current.sourceVersion !== saved.sourceVersion || current.text !== saved.text) throw new Error(chatText().instructionChanged);
+        await validateContinuationInstruction(saved, continuation.session.id, controller.signal);
       }
     }
     if (emailRef !== undefined) {
@@ -1201,9 +1219,13 @@ async function sendChat(text: unknown, emailRef: unknown, rawOptions: unknown, c
       user.references = [];
       for (const reference of options.references) user.references.push(await snapshotModuleReference(reference, sessionId, controller.signal));
     }
-    if (controller.signal.aborted) throw new DOMException('Abgebrochen', 'AbortError');
-    await acceptChatRequest(sessionId, user, assistant, options.composerRevision, continuation ? [] : chatEventPublications(chatRequestEvent(sessionId, user)));
+    controller.signal.throwIfAborted();
+    if (continuation && currentState.ai?.workspaceTools === false) throw new Error(chatText().needTools);
+    await acceptChatRequest(sessionId, user, assistant, options.composerRevision,
+      continuation ? [] : chatEventPublications(chatRequestEvent(sessionId, user)),
+      continuation ? { session: continuation.branch, selectedFrom: continuation.selectedFrom } : undefined);
     prepared = true;
+    if (continuation && currentState.activeSessionId === sessionId) await openPanel('chat');
     moduleHost?.notifyEventsChanged();
     operationRun = await operationJournal.createRun({ sessionId, userMessageId: user.id, assistantMessageId: assistant.id, ...(continuation ? { parentRunId: continuation.run.id } : {}) });
     updateAssistant({ operationRunId: operationRun.id });
@@ -1304,7 +1326,7 @@ async function sendChat(text: unknown, emailRef: unknown, rawOptions: unknown, c
     }
     if (continued) {
       const origin = currentState.sessions.find(item => item.id === sessionId)?.messages.find(item => item.id === assistant.id);
-      if (prepared && origin?.status === 'completed' && !controller.signal.aborted) await continueChat(continued.messageId, continued.options).catch(error => updateAssistant({ error: error instanceof Error ? error.message : chatText().continueStartFailed }));
+      if (prepared && origin?.status === 'completed' && !controller.signal.aborted) await continueChat(continued.messageId, continued.options, sessionId).catch(error => updateAssistant({ error: error instanceof Error ? error.message : chatText().continueStartFailed }));
       else if (prepared) updateAssistant({ error: chatText().continueDropped });
     }
   }
@@ -1713,7 +1735,7 @@ if (hasInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('chat:send', (event, text: unknown, emailRef: unknown, options: unknown) => { verifyPanel(event, ['chat']); return sendChat(text, emailRef, options); });
   ipcMain.handle('chat:reformulate', (event, messageId: unknown, options: unknown) => { verifyPanel(event, ['chat']); return reformulateChat(messageId, options); });
   ipcMain.handle('chat:run', (event, messageId: unknown, sessionId: unknown) => { verifyPanel(event, ['chat']); return getChatRun(messageId, sessionId); });
-  ipcMain.handle('chat:continue', (event, messageId: unknown, options: unknown) => { verifyPanel(event, ['chat']); return continueChat(messageId, options); });
+  ipcMain.handle('chat:continue', async (event, messageId: unknown, options: unknown) => { verifyPanel(event, ['chat']); await continueChat(messageId, options); });
   ipcMain.handle('chat:action:reconcile', (event, actionId: unknown) => { verifyPanel(event, ['chat']); if (chatBusy) throw new Error(chatText().busy); return reconcileChatAction(actionId); });
   ipcMain.handle('chat:cancel', event => { verifySender(event); activeStream?.controller.abort(); });
   ipcMain.handle('files:list', async (event, requested?: string): Promise<FileListing> => { verifySender(event); if (requested !== undefined && typeof requested !== 'string') throw new Error('Ungültiger Dateipfad.'); const result = await requireFilesModule().list({ path: requested, limit: 100 }, uiOperationContext(event)); return { path: result.path, entries: result.entries }; });
@@ -1759,7 +1781,15 @@ app.on('before-quit', event => {
     try {
       if (!await prepareChatClose()) { quitting = false; allowSettingsUnload = false; return; }
       mailModule?.stopPolling();
-      if (activeStream) { activeStream.controller.abort(); activeStream.flush(); const { sessionId, assistantId } = activeStream; commit(updateSessionMessages(currentState, sessionId, messages => messages.map(m => m.id === assistantId && m.status === 'streaming' ? { ...m, status: 'cancelled' } : m))); }
+      if (activeStream) {
+        const { sessionId, assistantId, controller, flush } = activeStream;
+        controller.abort(); flush();
+        await acceptingChat?.settled;
+        const session = currentState.sessions.find(item => item.id === sessionId);
+        if (session?.messages.some(message => message.id === assistantId && message.status === 'streaming')) {
+          commit(updateSessionMessages(currentState, sessionId, messages => messages.map(m => m.id === assistantId ? { ...m, status: 'cancelled' } : m)));
+        }
+      }
       await ovdBar?.flush();
       await mailModule?.flushDrafts();
       await checkpoints.flush();

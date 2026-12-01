@@ -94,6 +94,21 @@ The host automatically adds discoverable actions to open each process-module vie
 
 Navigation contributions appear in the [OVD-Bar](docs/ovd-bar.md), whose orientation, size, placement, opacity and ordering belong to the Host. Modules contribute stable IDs, icons and useful titles rather than their own launcher layout or geometry. Keep views usable in narrow native windows and keep hidden settings forms' pending values intact. Attention hints use the shared contract below; they must not create an additional polling loop in the Chat renderer.
 
+### Host API compatibility
+
+`apiVersion: 1` identifies the manifest format. Use the optional `hostApi` field when your module requires a particular host API revision. The current development host provides revision **2**, which includes the generic `chats.attach_reference` action. For a module that requires this action, include these fields in its manifest.
+
+```json
+{
+  "apiVersion": 1,
+  "hostApi": { "min": 2 }
+}
+```
+
+`min` and optional `max` are inclusive positive integer revisions. Set `max` only for a known upper compatibility limit. Existing API-1 packages that omit the field are treated as requiring revision 1 with no upper limit. In `activate`, a process module can read `context.hostApiVersion ?? 1` to choose between optional features on hosts that can load its manifest.
+
+Check a package intended for older OVD releases with their manifest parser. Older strict parsers can reject a newly declared manifest field. The revision is independent of the app release and the module's own version. [Publishing compatible modules](docs/module-repositories.md#catalog-format)
+
 ### Settings proposals from Chat
 
 Bundled adapters can send the host a [settings proposal](shared/settings.ts) with a category, suggestion kind, optional target ID and public values. The destination form validates the fields it owns. For example, [Mail](modules/ovd-mail/settings-suggestions.ts) lets the user compare a proposal with their current edits and select what to apply. Only saving the account section changes the stored settings.

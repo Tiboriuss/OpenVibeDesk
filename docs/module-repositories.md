@@ -128,7 +128,9 @@ This example describes a hypothetical company module:
 
 The hashes above are placeholders; use the helper to generate valid values. Every runtime/UI asset must be listed. Paths are portable relative paths, without traversal, hidden files, URL components, Windows reserved names or case-insensitive collisions. Git symlinks and submodules are rejected. The canonical schema is [shared/module-repositories.ts](../shared/module-repositories.ts).
 
-Catalog format `version: 1`, module `apiVersion: 1` and the package's own version are separate values. The module ID, package version and API version must agree with `module.json`. Package versions have the form `major.minor.patch` with an optional prerelease suffix; build metadata (`+...`) is not supported. The current catalog has no dependency resolver, platform selector or minimum-host-version field. Authors must document their host and platform requirements: API version 1 alone does not prove that an older OVD build understands every newer manifest field.
+Catalog `version: 1` and module `apiVersion: 1` identify their respective formats. The catalog entry must match the package ID, package version and manifest format. Package versions use `major.minor.patch` with an optional prerelease suffix.
+
+Declare a required host API revision in the package's `module.json`, for example `"hostApi": { "min": 2 }`. Keep the catalog entry in format 1 so existing clients can still read the other entries. OVD checks the range against its host API when it inspects the verified package, before replacing an installed version or activating code. A catalog entry can therefore appear available until its package has been inspected. After a mismatch, OVD keeps the reason for that catalog entry until the next successful refresh. [Host API compatibility](../CONTRIBUTING.md#host-api-compatibility)
 
 ## Installation and update behavior
 
@@ -152,7 +154,7 @@ Current bounds are 50 sources, 200 module listings per source, a 2 MiB catalog r
 | A source error with older entries still visible | A refresh failed. Older entries are retained for context, but installation from that source is blocked until it loads successfully. |
 | **Available** | The module is not installed. Choose **Install**, then approve and activate it. |
 | **Installed** / approval required | Files are present but code is awaiting approval. Use **Approve and enable**. |
-| **Incompatible** | The catalog advertises an unsupported module API. Check the module's host requirements. Newer manifest fields can also be rejected during package validation. |
+| **Incompatible** | The catalog advertises an unsupported manifest format, or the inspected package requires another host API revision. Compare the required and available revisions in the reason. You can continue using the previously installed version after a rejected update. |
 | **Conflicts with an installed module** | That ID is already local, owned by another source, installed in another folder or modified locally. OVD preserves it instead of overwriting it. Use a distinct ID for a development fork. |
 | Access denied or HTTP 404 | Check the URL, default-branch catalog, token access/expiry and any organization approval. GitHub may also return an access error for a rate limit. |
 | Checksum mismatch or missing package file | The published files do not match the catalog. Ask the publisher to publish a consistent new version; the existing installation remains intact. |

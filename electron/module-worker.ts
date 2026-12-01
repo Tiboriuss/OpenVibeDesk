@@ -1,6 +1,7 @@
 /** Utility-process entry. Approved modules have normal OS user rights, not sandboxed access. */
 export {};
 import { attentionKeySchema, moduleAttentionInputSchema } from '../shared/module-attention';
+import { MODULE_HOST_API_VERSION } from '../shared/modules';
 import type { OperationIdentity } from '../shared/operations';
 import { moduleEventSchema, type ModuleEvent } from '../shared/module-events';
 import { randomUUID } from 'node:crypto';
@@ -74,7 +75,7 @@ async function initialize(message: Record<string, unknown>): Promise<void> {
         send({ type: 'event-publish', requestId, event: parsed.data });
       });
     } });
-    const activated: unknown = await backend.activate({ moduleId: message.moduleId, dataDirectory: message.dataDirectory, attention, events });
+    const activated: unknown = await backend.activate({ moduleId: message.moduleId, hostApiVersion: MODULE_HOST_API_VERSION, dataDirectory: message.dataDirectory, attention, events });
     if (!activated || typeof activated !== 'object' || !('tools' in activated) || !activated.tools || typeof activated.tools !== 'object' || Array.isArray(activated.tools)) throw new Error('Invalid tool registration');
     const tools = activated.tools as Record<string, unknown>, actual = Object.keys(tools).sort();
     if (actual.length !== declared.length || !actual.every((name, index) => name === declared[index] && typeof tools[name] === 'function')) throw new Error('Manifest mismatch');

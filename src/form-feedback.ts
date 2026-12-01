@@ -1,3 +1,4 @@
+import { moduleStatusReason } from '../shared/module-status-copy';
 import { useState } from 'react';
 import type { UiLocale } from '../shared/locale';
 
@@ -70,7 +71,6 @@ const english: Record<string, string> = {
   'Die Modulquellen werden gerade verarbeitet. Bitte kurz warten.': 'A module source operation is still running. Try again shortly.',
   'Der Repository-Vorgang wurde abgebrochen.': 'The repository operation was canceled.',
   'Der Repository-Abruf wurde abgebrochen oder hat zu lange gedauert.': 'The repository request was canceled or timed out.',
-  'Diese Modul-API-Version wird von OVD nicht unterstützt.': 'OVD does not support this module API version.',
   'Lokal ist bereits eine neuere Version installiert.': 'A newer version is already installed.',
   'Diese Modul-ID ist bereits lokal oder aus einer anderen Quelle installiert bzw. wurde lokal verändert.': 'This module ID is already installed locally, comes from another source or has been modified.',
   'Die Ausführung benötigt eine ausdrückliche Freigabe.': 'Approve this module before running it.',
@@ -183,7 +183,7 @@ export function formDetail(reason: unknown, locale: UiLocale): string {
     ];
     for (const [pattern, text] of patterns) if (pattern.test(detail)) return detail.replace(pattern, text);
   }
-  return detail;
+  return moduleStatusReason(detail, locale);
 }
 
 export function formError(reason: unknown, fallback: string, locale: UiLocale): string {

@@ -25,8 +25,12 @@ export interface ModuleLocaleCatalog {
   referenceTypes?: Record<string, { title?: string }>;
   tools?: Record<string, { label?: string; description?: string; keywords?: string[] }>;
 }
+/** Additive host contract revision, independent of the manifest format and app release. */
+export const MODULE_HOST_API_VERSION = 2;
+export interface ModuleHostApiRange { min: number; max?: number; }
 export interface ModuleManifest {
   apiVersion: 1;
+  hostApi?: ModuleHostApiRange;
   id: string;
   title: string;
   version: string;

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { defaultUiLocale, type UiLocale } from '../shared/locale';
-import type { ModuleInfo, ModuleListing, ModuleManifest, ModuleQuery, ModuleSummary } from '../shared/modules';
+import { MODULE_HOST_API_VERSION, type ModuleHostApiRange, type ModuleInfo, type ModuleListing, type ModuleManifest, type ModuleQuery, type ModuleSummary } from '../shared/modules';
 
 export const MODULE_API_VERSION = 1;
 const MAX_MANIFEST_BYTES = 64 * 1024;
@@ -46,8 +46,19 @@ const localeCatalog = z.object({
   settings: z.record(localId, localizedTitle.extend({ description: text(400).optional(), keywords: localizedKeywords.optional() })).optional(),
   tools: z.record(capabilityName, z.object({ label: text(120).optional(), description: text(500).optional(), keywords: localizedKeywords.optional() }).strict()).optional()
 }).strict();
+const apiRevision = z.number().int().positive();
+const hostApiRange = z.object({ min: apiRevision, max: apiRevision.optional() }).strict()
+  .refine(range => range.max === undefined || range.min <= range.max);
+const manifestIdentity = { id: moduleId, title: text(120), version: text(40).regex(/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/), description: text(400) };
+const manifestHeader = z.object({ ...manifestIdentity, apiVersion: apiRevision, hostApi: hostApiRange.optional() });
+function compatibilityReason(apiVersion: number, range?: ModuleHostApiRange): string | undefined {
+  if (apiVersion !== MODULE_API_VERSION) return 'Diese Modul-API-Version wird von OVD nicht unterstützt.';
+  if (!range || (range.min <= MODULE_HOST_API_VERSION && (range.max === undefined || MODULE_HOST_API_VERSION <= range.max))) return;
+  const required = range.max === undefined ? `${range.min} oder neuer` : range.min === range.max ? String(range.min) : `${range.min}–${range.max}`;
+  return `Das Modul benötigt Host-API ${required}. OVD bietet Host-API ${MODULE_HOST_API_VERSION}.`;
+}
 export const moduleManifestSchema = z.object({
-  apiVersion: z.literal(1), id: moduleId, title: text(120), version: text(40).regex(/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/), description: text(400),
+  ...manifestIdentity, apiVersion: z.literal(MODULE_API_VERSION), hostApi: hostApiRange.optional(),
   keywords: z.array(text(40)).max(50).optional(), required: z.boolean().optional(), capabilities: z.array(capabilityName).max(100).default([]), permissions: z.array(text(100)).max(30).default([]),
   runtime: z.discriminatedUnion('type', [z.object({ type: z.literal('host-adapter'), adapter: localId }).strict(), z.object({ type: z.literal('process'), entry: relativeEntry }).strict()]),
   tools: z.array(tool).max(64).optional(),
@@ -178,17 +189,28 @@ export class ModuleRegistry {
       const stat = await fs.lstat(manifestFile);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_MANIFEST_BYTES) throw new Error('module.json muss eine reguläre Datei mit höchstens 64 KB sein.');
       raw = JSON.parse((await fs.readFile(manifestFile)).toString('utf8'));
-      if (raw && typeof raw === 'object' && 'apiVersion' in raw && (raw as { apiVersion: unknown }).apiVersion !== MODULE_API_VERSION) {
-        const title = 'title' in raw && typeof raw.title === 'string' ? raw.title.slice(0, 120) : path.basename(directory);
-        this.issues.push({ id: fallbackId, title, description: '', apiVersion: Number((raw as { apiVersion: unknown }).apiVersion) || 0, version: '', source, required: false, status: 'incompatible', reason: 'Diese Modul-API-Version wird von OVD nicht unterstützt.' }); return;
+      // Check the stable header first: a newer host revision may introduce other manifest fields.
+      const header = manifestHeader.safeParse(raw);
+      if (!header.success) {
+        if (header.error.issues.some(issue => issue.path[0] === 'hostApi')) throw new Error('hostApi benötigt eine positive ganzzahlige Untergrenze min und optional eine Obergrenze max ab min.');
+        throw new Error('Das Modulmanifest entspricht nicht dem OVD-Modulvertrag.');
+      }
+      const { id, title, version, description, apiVersion, hostApi } = header.data;
+      if (this.records.has(id)) throw new Error('Diese Modul-ID ist bereits registriert.');
+      if (source === 'user' && id.startsWith('ovd-')) throw new Error('Ein Fremdmodul darf keine eingebauten Module oder Hostadapter ersetzen.');
+      const reason = compatibilityReason(apiVersion, hostApi);
+      if (reason) {
+        // Keep only identity and fingerprint so a compatible repository update can replace this package.
+        const module: ModuleInfo = { id, title, version, description, apiVersion, source, status: 'incompatible', reason, required: false };
+        this.records.set(id, { module, rootPath: directory, fingerprint: await scanFingerprint(directory), viewPaths: {}, settingsPaths: {} });
+        return;
       }
       const parsed = moduleManifestSchema.safeParse(raw);
       if (!parsed.success) throw new Error('Das Modulmanifest entspricht nicht dem OVD-Modulvertrag.');
       manifest = parsed.data;
       if (manifest.runtime.type === 'process' && !manifest.capabilities.length) manifest.capabilities = (manifest.tools ?? []).map(item => item.name);
       validateContributions(manifest);
-      if (this.records.has(manifest.id)) throw new Error('Diese Modul-ID ist bereits registriert.');
-      if (source === 'user' && (manifest.required || manifest.id.startsWith('ovd-') || manifest.runtime.type === 'host-adapter')) throw new Error('Ein Fremdmodul darf keine eingebauten Module oder Hostadapter ersetzen.');
+      if (source === 'user' && (manifest.required || manifest.runtime.type === 'host-adapter')) throw new Error('Ein Fremdmodul darf keine eingebauten Module oder Hostadapter ersetzen.');
       for (const name of manifest.capabilities) if (this.capabilityOwners.has(name)) throw new Error(`Die Funktion ${name} gehört bereits zu einem anderen Modul.`);
       const info: ModuleInfo = { id: manifest.id, title: manifest.title, description: manifest.description, version: manifest.version, apiVersion: manifest.apiVersion, required: source === 'builtin' && manifest.required === true, source, status: 'ready', manifest };
       const viewPaths: Record<string, string> = {}, settingsPaths: Record<string, string> = {};
@@ -233,14 +255,20 @@ export class ModuleRegistry {
   getModuleCapabilityNames(id: string): string[] { const found = this.records.get(id)?.module; if (!found || found.status !== 'ready') throw new Error('Das Modul ist nicht verfügbar oder noch nicht freigegeben.'); return [...(found.manifest?.capabilities ?? [])]; }
   ownerOf(capability: string): ModuleInfo | undefined { const id = this.capabilityOwners.get(capability); return id ? this.getModule(id) : undefined; }
   getRuntimeRecord(id: string): ModuleRuntimeRecord | undefined { const found = this.records.get(id); return found ? { ...found, module: copy(found.module), viewPaths: { ...found.viewPaths }, settingsPaths: { ...found.settingsPaths } } : undefined; }
-  /** Inspect downloaded files without registering or executing them. */
-  async inspectUserModule(directory: string, expectedId: string): Promise<ModuleRuntimeRecord> {
+  /** Recovery matches previously accepted bytes even after the host API changes. */
+  async identifyUserPackage(directory: string, expectedId: string): Promise<ModuleRuntimeRecord> {
     const stat = await fs.lstat(directory);
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Das Modulpaket muss ein reguläres Verzeichnis sein.');
     const candidate = new ModuleRegistry();
     await candidate.readModule(directory, 'user', {});
     const record = candidate.getRuntimeRecord(expectedId);
-    if (!record || record.module.status !== 'approval_required') throw new Error(candidate.listModules()[0]?.reason ?? 'Die Modul-ID stimmt nicht mit dem Katalog überein.');
+    if (!record) throw new Error(candidate.issues[0]?.reason ?? 'Die Modul-ID stimmt nicht mit dem Katalog überein.');
+    return record;
+  }
+  /** Inspect downloaded files without registering or executing them. */
+  async inspectUserModule(directory: string, expectedId: string): Promise<ModuleRuntimeRecord> {
+    const record = await this.identifyUserPackage(directory, expectedId);
+    if (record.module.status !== 'approval_required') throw new Error(record.module.reason ?? 'Dieses Modulpaket kann nicht aktiviert werden.');
     this.checkUserReplacement(record);
     return record;
   }
@@ -287,5 +315,5 @@ export class ModuleRegistry {
     else delete record.module.reason;
     return copy(record.module);
   }
-  fail(id: string, reason: string): void { const record = this.records.get(id); if (record) { record.module.status = 'invalid'; record.module.reason = reason.slice(0, 500); } }
+  fail(id: string, reason: string): void { const record = this.records.get(id); if (record?.module.manifest) { record.module.status = 'invalid'; record.module.reason = reason.slice(0, 500); } }
 }
