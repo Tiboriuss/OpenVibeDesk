@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mailCountSchema, mailQuerySchema, mailWindowQuerySchema, type MailCountRequest, type MailCountResult, type MailQueryRequest, type MailQueryResult } from '../../../shared/mail-query';
+import { mailCountSchema, mailQuerySchema, mailWindowQuerySchema, type MailCountResult, type MailQueryRequest, type MailQueryResult } from '../../../shared/mail-query';
 import { resolveTimeRange, type ResolvedTimeRange } from '../../../shared/time';
 import type { ImapFolder, ImapMessage } from '../../../shared/mail';
 import type { MailAccountConfig } from './mail-service';

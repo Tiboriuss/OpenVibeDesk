@@ -6,7 +6,7 @@ Speech input turns microphone audio into editable text in the Chat composer. Its
 
 ## Configure speech input
 
-Open **Settings → AI & connection → Voice input**, or click the microphone in Chat before speech input is configured.
+Open **Settings → Voice input**, or click the microphone in Chat before speech input is configured.
 
 1. Enable speech input and select its provider.
 2. Choose **Live** or **After recording**, according to the provider's capabilities.

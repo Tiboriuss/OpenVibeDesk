@@ -8,6 +8,7 @@ import addressParser from 'nodemailer/lib/addressparser';
 import { localCredentialEntry } from '../../../electron/credential-store';
 import { z } from 'zod';
 import { readMailPassword } from './mail-service';
+import { attachmentDigest, MAX_DRAFT_ATTACHMENT_BYTES } from './draft-attachments';
 
 /** SMTP settings contain no password and can be stored alongside account metadata. */
 export type SmtpSettings = {
@@ -15,7 +16,7 @@ export type SmtpSettings = {
 };
 export type SmtpMessageInput = {
   from: string; to: string; cc?: string; bcc?: string; subject: string; text: string;
-  attachments?: { path: string; name: string }[];
+  attachments?: { path: string; name: string; size?: number; sha256?: string }[];
   inReplyTo?: string; references?: string[];
 };
 /** Immutable message bytes prepared before SMTP; filing never rebuilds attachments. */
@@ -45,11 +46,10 @@ const messageIdSchema = value(500).refine(input => /^<[^<>\s]+@[^<>\s]+>$/.test(
 const messageSchema = z.object({
   from: value(1000), to: z.string().max(5000).refine(noControls), cc: optionalRecipients, bcc: optionalRecipients,
   subject: z.string().max(1000).refine(noControls), text: z.string().max(100_000),
-  attachments: z.array(z.object({ path: value(4096), name: value(255) }).strict()).max(20).optional(),
+  attachments: z.array(z.object({ path: value(4096), name: value(255), size: z.number().nonnegative().optional(), sha256: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict()).max(20).optional(),
   inReplyTo: messageIdSchema.optional(), references: z.array(messageIdSchema).max(40).optional()
 }).strict();
 const SMTP_PASSWORD_SERVICE = 'OpenVibeDesk Mail SMTP';
-const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 export function validateSmtpSettings(input: unknown): SmtpSettings {
   const result = settingsSchema.safeParse(input);
@@ -152,7 +152,8 @@ export async function prepareSmtpMail(rawMessage: unknown): Promise<PreparedSmtp
       handle = await fs.open(attachment.path, 'r');
       const stat = await handle.stat();
       if (!stat.isFile()) throw new Error(`Der Anhang „${attachment.name}“ ist keine Datei.`);
-      if (totalSize + stat.size > MAX_ATTACHMENT_BYTES) throw new Error('Die Anhänge dürfen zusammen höchstens 25 MB groß sein.');
+      if (attachment.size !== undefined && stat.size !== attachment.size) throw new Error(`Der Anhang „${attachment.name}“ wurde verändert. Bitte erneut anhängen.`);
+      if (totalSize + stat.size > MAX_DRAFT_ATTACHMENT_BYTES) throw new Error('Die Anhänge dürfen zusammen höchstens 25 MB groß sein.');
       const content = Buffer.alloc(stat.size);
       let offset = 0;
       while (offset < content.length) {
@@ -162,6 +163,7 @@ export async function prepareSmtpMail(rawMessage: unknown): Promise<PreparedSmtp
       }
       const after = await handle.stat();
       if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) throw new Error(`Der Anhang „${attachment.name}“ wurde während des Lesens verändert.`);
+      if (attachment.sha256 && attachmentDigest(content) !== attachment.sha256) throw new Error(`Der Anhang „${attachment.name}“ wurde verändert. Bitte erneut anhängen.`);
       totalSize += content.length;
       files.push({ name: attachment.name, content });
     } catch (error) {
@@ -193,7 +195,7 @@ export async function prepareSmtpMail(rawMessage: unknown): Promise<PreparedSmtp
 }
 
 /** SMTP receives only the already persisted bytes and explicit recipient envelope. */
-export async function sendPreparedSmtpMail(rawSettings: unknown, prepared: PreparedSmtpMessage): Promise<SmtpSendResult> {
+export async function sendPreparedSmtpMail(rawSettings: unknown, prepared: PreparedSmtpMessage, beforeSubmit?: () => Promise<void>): Promise<SmtpSendResult> {
   const config = validateSmtpSettings(rawSettings);
   if (!messageIdSchema.safeParse(prepared.messageId).success || !Buffer.isBuffer(prepared.raw) ||
       !prepared.raw.length || prepared.raw.length > 40 * 1024 * 1024 ||
@@ -202,13 +204,17 @@ export async function sendPreparedSmtpMail(rawSettings: unknown, prepared: Prepa
       prepared.envelope.to.some(address => parseRecipients(address).length !== 1)) throw new Error('Die vorbereitete Nachricht ist ungültig.');
   const password = await passwordFor(config);
   const transport = makeTransport(config, password);
+  let submitted = false;
   try {
+    await beforeSubmit?.();
+    submitted = true;
     const info = await transport.sendMail({ raw: prepared.raw, envelope: prepared.envelope, messageId: prepared.messageId });
     const accepted = (info.accepted ?? []).map(String);
     const rejected = (info.rejected ?? []).map(String);
     if (!accepted.length) return { status: 'failed', message: 'Der SMTP-Server hat keinen Empfänger angenommen.', rejected };
     return { status: 'sent', accepted, rejected, messageId: prepared.messageId };
   } catch (error) {
+    if (!submitted) throw error;
     const value = error && typeof error === 'object' ? error as { code?: unknown; command?: unknown; rejected?: unknown } : {};
     const code = typeof value.code === 'string' ? value.code : '';
     const command = typeof value.command === 'string' ? value.command.toUpperCase() : '';

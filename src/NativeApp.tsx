@@ -1,16 +1,14 @@
 import { formDetail } from './form-feedback';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { LocaleProvider, uiText, useUiLocale } from './locale';
 import { defaultUiLocale } from '../shared/locale';
 import { CircleAlert, X } from 'lucide-react';
 import { useAppUpdateStatus } from './useAppUpdateStatus';
 import { OvdBar } from './OvdBar';
-import { ChatView } from './ChatView';
 import { SessionsView } from './SessionsView';
 import { WindowChrome } from './WindowChrome';
 import { useWorkspaceSaveFeedback, WorkspaceSaveNotice } from './WorkspaceSaveNotice';
-import { SettingsView } from './SettingsView';
-import { moduleViews, useWorkspaceModules, workspaceNavigation } from './module-registry';
+import { moduleViews, useWorkspaceModules, WorkspaceModulesProvider, workspaceNavigation } from './module-registry';
 import type { RendererWorkspaceState } from '../shared/model';
 import { MAX_COMPOSER_TEXT } from '../shared/chat-composer';
 import { assistantText } from './assistant-copy';
@@ -19,11 +17,15 @@ import type { UiAction } from '../shared/actions';
 import { MAX_MODULE_REFERENCES, moduleReferenceInput, moduleReferenceKey, moduleReferenceSummarySchema, type ModuleReferenceInput } from '../shared/references';
 import { useModuleAttention } from './ModuleAttentionDot';
 
+const ChatView = lazy(() => import('./ChatView').then(module => ({ default: module.ChatView })));
+const SettingsView = lazy(() => import('./SettingsView').then(module => ({ default: module.SettingsView })));
+
 type View = 'dock' | 'mail' | 'chat' | 'draft' | 'files' | 'settings' | 'sessions' | 'module';
 const query = new URLSearchParams(window.location.search);
 const view = (query.get('view') ?? 'dock') as View;
 const moduleId = query.get('moduleId');
 const moduleViewId = query.get('viewId');
+const isModuleView = ['mail', 'draft', 'files', 'module'].includes(view);
 
 export function NativeApp() {
   const [state, setState] = useState<RendererWorkspaceState | null>(null);
@@ -35,7 +37,9 @@ export function NativeApp() {
     return () => { receivedUpdate = true; unsubscribe(); };
   }, []);
   const locale = state?.locale ?? defaultUiLocale;
-  return <LocaleProvider locale={locale}><NativePanel state={state} error={error} setError={setError} /></LocaleProvider>;
+  return <LocaleProvider locale={locale}>
+    <WorkspaceModulesProvider><NativePanel state={state} error={error} setError={setError} /></WorkspaceModulesProvider>
+  </LocaleProvider>;
 }
 
 function NativePanel({ state, error, setError }: { state: RendererWorkspaceState | null; error: string; setError: (value: string) => void }) {
@@ -48,7 +52,7 @@ function NativePanel({ state, error, setError }: { state: RendererWorkspaceState
   const moduleState = useWorkspaceModules();
   const moduleAttention = useModuleAttention(view === 'dock');
   const updateStatus = useAppUpdateStatus(view === 'dock' || view === 'settings');
-  const contributedViews = moduleViews(moduleState.modules, view === 'module' && moduleId && moduleViewId ? { moduleId, viewId: moduleViewId } : undefined);
+  const contributedViews = isModuleView ? moduleViews(moduleState.modules, view === 'module' && moduleId && moduleViewId ? { moduleId, viewId: moduleViewId } : undefined) : [];
   const contributedView = view === 'module' ? contributedViews.find(item => item.moduleId === moduleId && item.id === moduleViewId) : contributedViews.find(item => item.moduleId === (view === 'files' ? 'ovd-files' : 'ovd-mail') && item.id === view);
   const ModuleComponent = contributedView?.Component;
   const [emailLoading, setEmailLoading] = useState(false);
@@ -221,11 +225,13 @@ function NativePanel({ state, error, setError }: { state: RendererWorkspaceState
       <button type="button" onClick={() => void openChat(composer.unresolved!)}>{copy.openDraft}</button>
     </div>}
     <div className="native-view-body" ref={viewBody} tabIndex={-1}>
-    {ModuleComponent && <ModuleComponent title={contributedView.title} state={state} onAction={action} onError={setError} />}
-    {['mail', 'draft', 'files', 'module'].includes(view) && !ModuleComponent && <div className="module-host-status" role="status">{moduleState.loading ? copy.moduleLoading : moduleState.error || copy.moduleUnavailable}</div>}
-    {view === 'chat' && <ChatView state={state} prompt={prompt} setPrompt={setPrompt} references={pendingReferences} referencesLoading={referencesLoading} referenceError={referenceError} onModuleReferenceDrop={(reference, document) => void referenceModuleResource(reference, document)} onRemoveModuleReference={removeModuleReference} onCancelModuleReferences={cancelReferenceRequests} emailReference={pendingEmail} emailLoading={emailLoading} emailError={emailError} onEmailDrop={id => void referenceEmail(id)} onRemoveEmail={removeEmail} sessionRef={sessionRef} setSessionRef={setSessionRef} composerLocked={locked} composerIssue={composer.issue} savedComposer={composer.host?.content} onResolveComposer={keep => { if (sessionId) void composer.resolve(sessionId, keep); }} onSend={() => void sendChat()} onStop={() => void window.workspace.cancelChat()} onAgentSettings={() => void window.workspace.openAgentSettings().catch(reason => setError(String(reason)))} onNew={() => void createChat()} onSessions={() => void action({ type: 'open_window', kind: 'sessions' })} onForkEdit={id => void forkMessage(id)} onReformulate={id => void reformulateMessage(id)} onContinue={id => void continueMessage(id)} sending={sending || !!state.presentation?.streamingSessionId} error={chatError} tier={tier} setTier={setTier} thinking={(tier === 'smart' ? state.ai?.smartThinking : state.ai?.simpleThinking) ?? 'off'} />}
-    {view === 'sessions' && <SessionsView state={state} onCreate={() => void createChat()} onOpen={id => void openChat(id)} onRename={(id, title) => window.workspace.renameChatSession(id, title)} onReference={id => void window.workspace.referenceChatSession(id).catch(err => setError(String(err)))} />}
-    {view === 'settings' && <SettingsView settings={state.settings} assistantPinSupported={state.assistantPinSupported} updateStatus={updateStatus} onUpdate={patch => window.workspace.updateSettings(patch)} />}
+    {ModuleComponent && <ModuleComponent title={contributedView.title} state={state} onAction={window.workspace.dispatchAction} onError={setError} />}
+    {isModuleView && !ModuleComponent && <div className="module-host-status" role="status">{moduleState.loading ? copy.moduleLoading : moduleState.error || copy.moduleUnavailable}</div>}
+    <Suspense fallback={<div className="native-loading" role="status">{copy.loading}</div>}>
+      {view === 'chat' && <ChatView state={state} prompt={prompt} setPrompt={setPrompt} references={pendingReferences} referencesLoading={referencesLoading} referenceError={referenceError} onModuleReferenceDrop={(reference, document) => void referenceModuleResource(reference, document)} onRemoveModuleReference={removeModuleReference} onCancelModuleReferences={cancelReferenceRequests} emailReference={pendingEmail} emailLoading={emailLoading} emailError={emailError} onEmailDrop={id => void referenceEmail(id)} onRemoveEmail={removeEmail} sessionRef={sessionRef} setSessionRef={setSessionRef} composerLocked={locked} composerIssue={composer.issue} savedComposer={composer.host?.content} onResolveComposer={keep => { if (sessionId) void composer.resolve(sessionId, keep); }} onSend={() => void sendChat()} onStop={() => void window.workspace.cancelChat()} onAiSettings={() => void window.workspace.openAiSettings().catch(reason => setError(String(reason)))} onAgentSettings={() => void window.workspace.openAgentSettings().catch(reason => setError(String(reason)))} onNew={() => void createChat()} onSessions={() => void action({ type: 'open_window', kind: 'sessions' })} onForkEdit={id => void forkMessage(id)} onReformulate={id => void reformulateMessage(id)} onContinue={id => void continueMessage(id)} sending={sending || !!state.presentation?.streamingSessionId} error={chatError} tier={tier} setTier={setTier} thinking={(tier === 'smart' ? state.ai?.smartThinking : state.ai?.simpleThinking) ?? 'off'} />}
+      {view === 'sessions' && <SessionsView state={state} onCreate={() => void createChat()} onOpen={id => void openChat(id)} onRename={(id, title) => window.workspace.renameChatSession(id, title)} onReference={id => void window.workspace.referenceChatSession(id).catch(err => setError(String(err)))} />}
+      {view === 'settings' && <SettingsView settings={state.settings} assistantPinSupported={state.assistantPinSupported} updateStatus={updateStatus} onUpdate={patch => window.workspace.updateSettings(patch)} />}
+    </Suspense>
     </div>
   </div>;
 }

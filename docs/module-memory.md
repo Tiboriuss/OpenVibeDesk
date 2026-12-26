@@ -199,7 +199,7 @@ Disabling or deleting a memory module does not retroactively erase snapshots alr
 
 ## Optional event-based updates
 
-A memory module may additionally declare `contributions.events.subscriptions` for selected host chat topics or other modules' domain events. The user chooses those sources under Settings → Modules. The host then delivers future bounded events to `onEvent(event, {signal})` independently of the foreground chat. The receiver owns relevance decisions, durable updates and deduplication receipts; the host owns the queue and acknowledgement protocol. See [Module events](module-events.md) for the complete contract and failure behavior.
+A memory module may additionally declare `contributions.events.subscriptions` for selected host chat topics or other modules' domain events. The user chooses those sources under Settings → Modules → Manage. The host then delivers future bounded events to `onEvent(event, {signal})` independently of the foreground chat. The receiver owns relevance decisions, durable updates and deduplication receipts; the host owns the queue and acknowledgement protocol. See [Module events](module-events.md) for the complete contract and failure behavior.
 
 Keep the two entry points separate. `recall` only retrieves already stored facts. `onEvent` may update the module's own store according to its configured policy, then return `{ack: event.id}`. Treat user statements, assistant claims and confirmed action outcomes distinctly. A finished-turn event is not proof that every sentence in its assistant text is correct. Event redelivery must not duplicate memory records or replay the originating actions.
 

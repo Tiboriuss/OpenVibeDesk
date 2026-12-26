@@ -6,7 +6,7 @@ import type { ChatMessage, EmailReferenceSummary, RendererWorkspaceState } from 
 import type { OperationActionSummary, OperationRunSummary } from '../shared/operations';
 import type { ChatGptStatus } from '../shared/chatgpt';
 import { deriveMemoryPresentation, normalizeMemoryRecallSnapshot, type MemoryRecallSnapshot } from '../shared/module-memory';
-import { SESSION_DRAG_PREFIX, SESSION_DRAG_TYPE } from './SessionsView';
+import { SESSION_DRAG_PREFIX, SESSION_DRAG_TYPE, SessionPicker } from './SessionsView';
 import { DOCUMENT_DRAG_TYPE, readDocumentDrag } from '../shared/documents';
 import { MAIL_DRAG_TYPE, readMailDrag } from './mail-reference';
 import { MODULE_REFERENCE_DRAG_TYPE, moduleReferenceKey, readModuleReferenceDrag, type ModuleReferenceInput, type ModuleReferenceSummary } from '../shared/references';
@@ -202,12 +202,12 @@ function hasOperationDetails(message: ChatMessage): boolean {
   return !!message.operationRunId && !message.reformulationOf && (canContinue(message) || message.evidence?.toolsUsed === true || !!message.toolEvents?.some(event => !['find_modules', 'get_module_tools'].includes(event.name)));
 }
 
-export function ChatView({ state, prompt, setPrompt, emailReference, emailLoading, emailError, onEmailDrop, onRemoveEmail, references, referencesLoading, referenceError, onModuleReferenceDrop, onRemoveModuleReference, onCancelModuleReferences, sessionRef, setSessionRef, composerLocked, composerIssue, savedComposer, onResolveComposer, sending, error, tier, setTier, thinking, onSend, onStop, onNew, onSessions, onForkEdit, onReformulate, onContinue, onAgentSettings }: {
+export function ChatView({ state, prompt, setPrompt, emailReference, emailLoading, emailError, onEmailDrop, onRemoveEmail, references, referencesLoading, referenceError, onModuleReferenceDrop, onRemoveModuleReference, onCancelModuleReferences, sessionRef, setSessionRef, composerLocked, composerIssue, savedComposer, onResolveComposer, sending, error, tier, setTier, thinking, onSend, onStop, onNew, onSessions, onForkEdit, onReformulate, onContinue, onAiSettings, onAgentSettings }: {
   state: RendererWorkspaceState; prompt: string; setPrompt(value: string): void; emailReference?: EmailReferenceSummary; emailLoading: boolean; emailError?: string; onEmailDrop(id: string): void; onRemoveEmail(): void;
   references: ModuleReferenceSummary[]; referencesLoading: boolean; referenceError?: string; onModuleReferenceDrop(reference: ModuleReferenceInput, document?: boolean): void; onRemoveModuleReference(reference: ModuleReferenceInput): void; onCancelModuleReferences(): void;
   composerLocked: boolean; composerIssue?: 'load' | 'write' | 'conflict' | 'legacy'; savedComposer?: import('../shared/chat-composer').ChatComposerContent; onResolveComposer(keep: boolean): void;
   sessionRef?: string; setSessionRef(value?: string): void; sending: boolean; error?: string; tier: Tier; setTier(value: Tier): void; thinking: Thinking;
-  onSend(): void; onStop(): void; onNew(): void; onSessions(): void; onForkEdit(messageId: string): void; onReformulate(messageId: string): void; onContinue(messageId: string): void; onAgentSettings(): void;
+  onSend(): void; onStop(): void; onNew(): void; onSessions(): void; onForkEdit(messageId: string): void; onReformulate(messageId: string): void; onContinue(messageId: string): void; onAiSettings(): void; onAgentSettings(): void;
 }) {
   const locale = useUiLocale();
   const recovery = composerRecoveryText[locale];
@@ -216,6 +216,13 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [copied, setCopied] = useState<string>();
   const [copyError, setCopyError] = useState('');
+  const [pickerTarget, setPickerTarget] = useState<string>();
+  const picking = pickerTarget === state.activeSessionId && !composerLocked;
+  useEffect(() => { setPickerTarget(undefined); }, [state.activeSessionId]);
+  function dismissPicker() {
+    setPickerTarget(undefined);
+    requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+  }
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [chatGptStatus, setChatGptStatus] = useState<ChatGptStatus | null>(null);
@@ -278,6 +285,7 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
   const mail = emailReference;
   const messages = state.chat.filter((message, index) => message.id !== 'welcome' && index + (state.presentation?.chatStart ?? 0) >= (active?.historyStart ?? 0));
   const model = tier === 'smart' ? state.ai?.smartModel : state.ai?.simpleModel;
+  const hasModel = !!(state.ai?.smartModel || state.ai?.simpleModel);
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : (locale === 'de' ? 'Strg+' : 'Ctrl+');
 
   function scrollToLatest() {
@@ -325,7 +333,7 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
   }, []);
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (event.isComposing || picking) return;
       const command = (event.ctrlKey || event.metaKey) && !event.altKey;
       if (command && event.key.toLowerCase() === 'n') { event.preventDefault(); if (!event.repeat) onNew(); }
       else if (command && event.key.toLowerCase() === 'l') { event.preventDefault(); input.current?.focus(); }
@@ -334,7 +342,7 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
       else if (event.key === 'Escape' && sending) { event.preventDefault(); onStop(); }
     };
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
-  }, [onNew, onSessions, onStop, sending]);
+  }, [onNew, onSessions, onStop, sending, picking]);
 
   const isReferenceDrag = (data: DataTransfer) => [MAIL_DRAG_TYPE, SESSION_DRAG_TYPE, MODULE_REFERENCE_DRAG_TYPE, DOCUMENT_DRAG_TYPE].some(type => data.types.includes(type));
   // Native drag stores can hide text until drop. Keep the legacy prefix fallback
@@ -364,10 +372,18 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
   const lastMessage = messages.at(-1);
   const completedAnnouncement = lastMessage && !canContinue(lastMessage) ? labels.completedReply : '';
   const replyStatus = { completed: completedAnnouncement, failed: labels.interruptedReply, cancelled: labels.stoppedReply, limited: labels.limitReached, streaming: '' };
-  function send() { if (!composerLocked && !composerIssue && !sending && !speechBusy && !emailLoading && !referencesLoading && prompt.trim()) { scrollToLatest(); onSend(); } }
+  const canSend = !composerLocked && !composerIssue && !sending && !speechBusy && !emailLoading && !referencesLoading && !!prompt.trim();
+  function send() {
+    if (!canSend) return;
+    if (!model) { onAiSettings(); return; }
+    scrollToLatest();
+    onSend();
+  }
 
   return <div className={`modern-chat${dragging ? ' is-dragging' : ''}`} onDragEnter={event => { if (!composerLocked && isReferenceDrag(event.dataTransfer)) { event.preventDefault(); dragDepth.current++; setDragging(true); } }} onDragLeave={() => { if (--dragDepth.current <= 0) { dragDepth.current = 0; setDragging(false); } }} onDragOver={event => { if (!composerLocked && acceptsDrop(event.dataTransfer)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }} onDrop={drop}>
-    <div className="modern-chat-head"><div className="assistant-avatar"><Bot size={17}/></div><div className="modern-chat-title"><strong title={active?.title}>{active?.title ?? labels.newChat}</strong><small title={model}>{model || labels.modelSetup}</small></div><button type="button" title={`${labels.newChat} (${shortcut}N)`} aria-label={labels.newChat} onClick={onNew}><Plus size={18}/></button><button type="button" title={`${labels.manageChats} (${shortcut}F)`} aria-label={labels.manageChats} onClick={onSessions}><FolderClock size={18}/></button></div>
+    {picking && <SessionPicker state={state} title={labels.referenceChat} onDismiss={dismissPicker}
+      onReference={id => { setSessionRef(id); dismissPicker(); }}/>}
+    <div className="modern-chat-head"><div className="assistant-avatar"><Bot size={17}/></div><div className="modern-chat-title"><strong title={active?.title}>{active?.title ?? labels.newChat}</strong>{model && <small title={model}>{model}</small>}</div><button type="button" title={`${labels.newChat} (${shortcut}N)`} aria-label={labels.newChat} onClick={onNew}><Plus size={18}/></button><button type="button" title={`${labels.manageChats} (${shortcut}F)`} aria-label={labels.manageChats} onClick={onSessions}><FolderClock size={18}/></button></div>
     <div className="sr-only" aria-live="polite">{lastMessage?.status ? replyStatus[lastMessage.status] : ''}{copied ? ' ' + labels.textCopied : ''}</div>
     <div className="message-log-area">
       <div ref={list} className="modern-messages" role="log" aria-label={labels.history} aria-live="off" onScroll={event => { const element = event.currentTarget; const near = element.scrollHeight - element.scrollTop - element.clientHeight < 64; stick.current = near; setAwayFromBottom(!near); }}>
@@ -424,7 +440,17 @@ export function ChatView({ state, prompt, setPrompt, emailReference, emailLoadin
       <div className="modern-composer">
         <SpeechPreview value={speechPreview}/>
         <textarea ref={input} readOnly={composerLocked} rows={1} aria-label={labels.message} aria-describedby="composer-help" value={prompt} onChange={event => { adjustSpeechAnchor(event.target.value); setPrompt(event.target.value); }} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} placeholder={labels.placeholder}/>
-        <div className="composer-actions"><label className="tier-select"><span className="sr-only">{labels.chooseModel}</span><select aria-label={labels.chooseModel} value={tier} disabled={sending} onChange={event => setTier(event.target.value as Tier)}><option value="smart">{labels.smart}{state.ai?.smartModel ? '' : ' · ' + labels.unconfigured}</option><option value="simple">{labels.simple}{state.ai?.simpleModel ? '' : ' · ' + labels.unconfigured}</option></select></label><span className="thinking-label" title={`${labels.reasoning}: ${labels[thinking]}`}><Brain size={13} aria-hidden="true"/><span>{labels.reasoning}: {labels[thinking]}</span></span>{state.ai?.confirmationMode === 'never' && <span className="confirmation-mode-badge" title={labels.neverHint}>{labels.never}</span>}<span className="composer-buttons"><SpeechInput key={`${state.activeSessionId}:${state.ai?.provider ?? ""}`} scope={`${state.activeSessionId}:${state.ai?.provider ?? ""}`} disabled={sending || composerLocked} onStart={startDictation} onTranscript={insertDictation} onBusyChange={setSpeechBusy} onPreview={setSpeechPreview}/><button type="button" className="chat-icon-button" disabled={composerLocked} title={labels.referenceChat} aria-label={labels.referenceChat} onClick={onSessions}><Link2 size={17}/></button>{sending ? <button type="button" className="send-button" title={labels.stopKey} aria-label={labels.stop} onClick={onStop}><Square size={14} fill="currentColor"/></button> : <button type="button" className="send-button" title={labels.sendKey} aria-label={labels.send} disabled={composerLocked || !!composerIssue || speechBusy || emailLoading || referencesLoading || !prompt.trim()} onClick={send}><ArrowUp size={17}/></button>}</span></div>
+        <div className="composer-actions">
+          {hasModel && <label className="tier-select"><span className="sr-only">{labels.chooseModel}</span><select aria-label={labels.chooseModel} value={tier} disabled={sending} onChange={event => setTier(event.target.value as Tier)}><option value="smart">{labels.smart}{state.ai?.smartModel ? '' : ' · ' + labels.unconfigured}</option><option value="simple">{labels.simple}{state.ai?.simpleModel ? '' : ' · ' + labels.unconfigured}</option></select></label>}
+          {model && <span className="thinking-label" title={`${labels.reasoning}: ${labels[thinking]}`}><Brain size={13} aria-hidden="true"/><span>{labels.reasoning}: {labels[thinking]}</span></span>}
+          {state.ai?.confirmationMode === 'never' && <span className="confirmation-mode-badge" title={labels.neverHint}>{labels.never}</span>}
+          <span className="composer-buttons"><SpeechInput key={`${state.activeSessionId}:${state.ai?.provider ?? ""}`} scope={`${state.activeSessionId}:${state.ai?.provider ?? ""}`} disabled={sending || composerLocked} onStart={startDictation} onTranscript={insertDictation} onBusyChange={setSpeechBusy} onPreview={setSpeechPreview}/>
+            <button type="button" className="chat-icon-button" disabled={composerLocked} title={labels.referenceChat} aria-label={labels.referenceChat} aria-haspopup="dialog" onClick={() => setPickerTarget(state.activeSessionId)}><Link2 size={17}/></button>
+            {sending ? <button type="button" className="send-button" title={labels.stopKey} aria-label={labels.stop} onClick={onStop}><Square size={14} fill="currentColor"/></button>
+              : !model ? <button type="button" className="model-setup" onClick={onAiSettings}>{hasModel ? labels.modelSetup : labels.aiSetup}</button>
+              : <button type="button" className="send-button" title={labels.sendKey} aria-label={labels.send} disabled={!canSend} onClick={send}><ArrowUp size={17}/></button>}
+          </span>
+        </div>
       </div>
       <p id="composer-help" className="sr-only">{labels.composerHelp}</p>
     </div>

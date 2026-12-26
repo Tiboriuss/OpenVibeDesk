@@ -46,15 +46,20 @@ export function MailPreferences({ account, suggestions, onDismissSuggestion, sea
     finally { setBusy(false); }
   }
   const id = `preferences-${account.id}`;
+  // Put the requested field first in both reading and keyboard order.
+  const sender = <div key="sender" className="mail-account-field"><label htmlFor={`${id}-sender`}>{copy.fields.senderName}</label><input id={`${id}-sender`} maxLength={120} autoComplete="name" value={values.senderName} onChange={event => update({ senderName: event.target.value })} placeholder={copy.senderExample} /><p>{copy.emailOnly(account.email)}</p></div>;
+  const signature = <div key="signature" className="mail-account-field"><label htmlFor={`${id}-signature`}>{copy.fields.signature}</label><textarea id={`${id}-signature`} rows={4} maxLength={5000} value={values.signature} onChange={event => update({ signature: event.target.value })} placeholder={copy.signatureExample} /><p>{copy.signatureHint}</p></div>;
+  const interval = <div key="interval" className="mail-account-field mail-retrieval-field"><label htmlFor={`${id}-interval`}>{copy.fields.pollIntervalSeconds}</label><select id={`${id}-interval`} value={values.pollIntervalSeconds} onChange={event => update({ pollIntervalSeconds: Number(event.target.value) })}>{MAIL_POLL_INTERVALS.map(value => <option key={value} value={value}>{intervalText(copy, value)}</option>)}</select><p>{copy.backgroundHint}</p></div>;
+  const fields = /signatur|unterschrift/i.test(searchQuery) ? [signature, sender, interval]
+    : /abruf|poll|interval|retriev|manuell|manual|refresh|minut|automatic|automatisch|check/i.test(searchQuery)
+      ? [interval, sender, signature] : [sender, signature, interval];
   const intervalLabel = intervalText(copy, baseline.pollIntervalSeconds);
   return <details className="mail-connection-group mail-preferences-group" open={!!searchQuery.trim() || open} onToggle={event => { if (event.target === event.currentTarget && !searchQuery.trim()) setOpen(event.currentTarget.open); }}>
     <summary><span><strong>{copy.preferences}</strong><small>{baseline.senderName || copy.senderEmpty} · {baseline.signature ? copy.signatureSet : copy.signatureEmpty} · {intervalLabel}{dirty ? ` · ${copy.pending}` : ''}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
     <form ref={form} className="mail-preferences-form" data-protocol="preferences" data-status={status} onSubmit={event => void save(event)}>
       <MailSuggestion kind="mail-preferences" suggestions={suggestions} onDismissSuggestion={onDismissSuggestion} current={values} baseline={baseline} disabled={locked} onApply={update} />
       <fieldset disabled={locked}>
-        <div className="mail-account-field"><label htmlFor={`${id}-sender`}>{copy.fields.senderName}</label><input id={`${id}-sender`} maxLength={120} autoComplete="name" value={values.senderName} onChange={event => update({ senderName: event.target.value })} placeholder={copy.senderExample} /><p>{copy.emailOnly(account.email)}</p></div>
-        <div className="mail-account-field"><label htmlFor={`${id}-signature`}>{copy.fields.signature}</label><textarea id={`${id}-signature`} rows={4} maxLength={5000} value={values.signature} onChange={event => update({ signature: event.target.value })} placeholder={copy.signatureExample} /><p>{copy.signatureHint}</p></div>
-        <div className="mail-account-field mail-retrieval-field"><label htmlFor={`${id}-interval`}>{copy.fields.pollIntervalSeconds}</label><select id={`${id}-interval`} value={values.pollIntervalSeconds} onChange={event => update({ pollIntervalSeconds: Number(event.target.value) })}>{MAIL_POLL_INTERVALS.map(value => <option key={value} value={value}>{intervalText(copy, value)}</option>)}</select><p>{copy.backgroundHint}</p></div>
+        {fields}
         {dirty && <p className="mail-account-unsaved">{copy.pending}</p>}
         <div className="mail-account-actions">{dirty && <button className="mail-account-check" type="button" onClick={() => { setValues(baseline); setError(''); setNotice(c => c.discarded); }}>{copy.discard}</button>}<button className="mail-account-save" type="submit" disabled={!dirty}>{busy ? copy.saving : copy.savePreferences}</button></div>
       </fieldset>

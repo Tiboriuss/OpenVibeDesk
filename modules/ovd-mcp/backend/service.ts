@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontex
 import { ErrorCode, McpError, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { CapabilityContext } from '../../../electron/workspace-capabilities';
 import type { ModuleToolProvider } from '../../../shared/module-tool-provider';
-import type { ModuleSummary, ModuleToolDescriptor, ModuleToolQuery } from '../../../shared/modules';
+import type { ModuleSummary, ModuleToolDescriptor } from '../../../shared/modules';
 import type { OperationBinding } from '../../../shared/operations';
 import { mcpAuditQuerySchema, mcpPermissionsSchema, mcpServerIdSchema, mcpServerInputSchema, mcpToolQuerySchema, type McpAuditEntry, type McpAuditPage, type McpAuditQuery, type McpCallResult, type McpConnectFailure, type McpServerConfig, type McpServerInput, type McpServerSummary, type McpToolInfo, type McpToolPermissions, type McpToolQuery } from '../../../shared/mcp';
 import { McpConfigStore, mcpOAuthBinding, validateMcpUrl } from './store';
@@ -497,8 +497,28 @@ export class McpService {
     if (input.transport === 'http') input.url = validateMcpUrl(input.url!);
     const old = input.id ? this.store.get(input.id) : undefined;
     if (old) { if (this.changing.has(old.id) || this.connecting.has(old.id) || this.signingIn.has(old.id)) throw new Error('Für diesen MCP-Server läuft bereits ein Vorgang.'); this.changing.add(old.id); }
-    try { if (old) await this.close(old.id); const result = await this.store.save(input); this.errors.delete(result.id); this.oauthStates.delete(result.id); this.host.changed(); return this.listServers().find(server => server.id === result.id)!; }
-    finally { if (old) this.changing.delete(old.id); }
+    try {
+      const result = await this.store.save(input);
+      // The store rotates permissionRevision on a change of endpoint,
+      // environment or credentials. A metadata edit keeps the live catalog.
+      if (old && old.permissionRevision !== result.permissionRevision) {
+        await this.close(old.id);
+        this.errors.delete(old.id);
+        this.oauthStates.delete(old.id);
+      }
+      return this.listServers().find(server => server.id === result.id)!;
+    } catch (error) {
+      // A failed write normally rolls back. Only an unusable store requires
+      // retiring the live connection even though the save was not confirmed.
+      if (old) {
+        try { this.store.get(old.id); }
+        catch { await this.close(old.id); }
+      }
+      throw error;
+    } finally {
+      if (old) this.changing.delete(old.id);
+      this.host.changed();
+    }
   }
   async removeServer(id: string, context: CapabilityContext) {
     this.assertActive(context); const server = this.store.get(mcpServerIdSchema.parse(id));

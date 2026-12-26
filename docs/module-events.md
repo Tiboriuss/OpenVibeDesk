@@ -8,7 +8,7 @@ Event subscriptions are available from **v0.1.4**. Older hosts, including **v0.1
 
 ## Subscribe to selected sources
 
-A process module declares exact event topics under `contributions.events.subscriptions`. The user then selects the desired sources under **Settings → Modules → [module] → Ereignisse empfangen**. All subscriptions start off. Changes take effect immediately and apply to newly published events; enabling a subscription does not scan or replay earlier chats.
+A process module declares exact event topics under `contributions.events.subscriptions`. The user then selects the desired sources under **Settings → Modules → Manage → Installed → [module] → Receive events**. All subscriptions start off. Changes take effect immediately and apply to newly published events; enabling a subscription does not scan or replay earlier chats.
 
 Subscriptions are bound to the module's approved code fingerprint and a particular grant. A changed package must receive its ordinary code approval and new subscription selection. Disabling a source revokes its outstanding delivery grant, so enabling it again does not resurrect old queued content. Changing another source preserves the grants and pending deliveries of sources that remain selected. Disabling a module also stops its deliveries. Workspace tools must be enabled for background processing; turning them off pauses dispatch and prevents newly published events from capturing recipients. Events produced while Workspace tools are off are not backfilled later.
 

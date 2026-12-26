@@ -12,7 +12,7 @@ For local development:
 
 1. Copy the entire `notes-module` directory into `<userData>/modules/`; the containing directory name is your choice. See the [module setup instructions](../../CONTRIBUTING.md#building-modules) for the user-data location.
 2. Restart OVD.
-3. Review and enable the **Notes** module (**Notizen** in German) under **Settings → Modules** (**Einstellungen → Module**). OVD requests approval for the local module code's fingerprint before its first execution.
+3. Review and enable the **Notes** module (**Notizen** in German) under **Settings → Modules → Manage** (**Einstellungen → Module → Verwalten**). OVD requests approval for the local module code's fingerprint before its first execution.
 4. Open **Notes** from the OVD-Bar to add or search notes. The assistant can use the same functions, for example: “Save a note: Prepare the presentation for Friday.”
 
 Both copies use the ID `sample-notes`. Use one installation method per profile: a repository package cannot overwrite a manually installed module with the same ID.
@@ -33,7 +33,7 @@ Enter a note, select **Save note**, then close Notes. The host waits for the pen
 
 ### Recover an open Notes editor
 
-After a Notes process failure, leave the editor open. Select **Restart** under **Settings → Modules → Notes**, or ask Chat to “Restart Notes.” A draft remains available in the same editor. If a save was interrupted, refresh the list to see whether it reached storage. Restarting never invokes `sample-notes.add`. [Module recovery](../../docs/getting-started.md#restart-a-stopped-module)
+After a Notes process failure, leave the editor open. Select **Restart** under **Settings → Modules → Manage → Notes**, or ask Chat to “Restart Notes.” A draft remains available in the same editor. If a save was interrupted, refresh the list to see whether it reached storage. Restarting never invokes `sample-notes.add`. [Module recovery](../../docs/getting-started.md#restart-a-stopped-module)
 
 ## How it works
 
@@ -51,7 +51,7 @@ The local example includes German and English. Set **Settings → Appearance →
 
 A separate process is not an OS sandbox. Approval is for trusted local code. The declared `storage.module-data` permission describes the example's intended access; the host supplies a dedicated data directory, but the module process still has the current user's OS permissions.
 
-Disable the module under **Settings → Modules**. Its note data remains in the module data directory.
+Disable the module under **Settings → Modules → Manage**. Its note data remains in the module data directory.
 
 ## Adapt and publish it
 

@@ -6,6 +6,7 @@ import { MailSuggestion, type MailSuggestionProps } from './MailSuggestion';
 import { accountIssue, useAccountText } from './account-copy';
 import { useFormFeedback } from '../../../src/form-feedback';
 import { useUiLocale } from '../../../src/locale';
+import { normalizeSettingsText } from '../../../src/settings-registry';
 import { MailPreferences } from './MailPreferences';
 import './mail-accounts.css';
 
@@ -22,12 +23,24 @@ const connectionKey = (value: Pick<ImapForm, 'host' | 'port' | 'security' | 'use
 const smtpKey = (value?: SmtpConfig): string => value ? JSON.stringify([value.accountId, value.host, value.port, value.security, value.username, value.useImapCredentials]) : '';
 const smtpForm = (config: SmtpConfig | undefined, account: MailAccountSummary): SmtpForm => ({ host: config?.host ?? '', port: config?.port ?? 587, security: config?.security ?? 'starttls', username: config?.username ?? account.username, useImapCredentials: config?.useImapCredentials ?? true, password: '' });
 const accountIdentity = (account: Pick<MailAccountSummary, 'email' | 'host' | 'username'>): string => JSON.stringify([account.email, account.host.toLowerCase(), account.username]);
-const normalize = (value: string): string => value.toLocaleLowerCase('de-DE').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss');
-const searchWords = 'account accounts settings incoming outgoing retrieval polling interval refresh check checks every minutes manual signature sender password credentials encryption host address mailbox username login absender absendername sender signatur signature unterschrift abruf abrufzeit abrufzeiten intervall automatisch hintergrund manuell minuten mail e-mail email konto konten postfach allgemein kontoname anzeigename bearbeiten andern konfiguration adresse empfang posteingang imap versand senden postausgang smtp server host port verschlusselung tls starttls benutzername login passwort zugang';
-const matchesAccount = (query: string, account: MailAccountSummary, smtp?: SmtpConfig): boolean => {
-  const haystack = normalize(`${searchWords} ${account.name} ${account.email} ${account.senderName ?? ''} ${account.host} ${account.username} ${smtp?.host ?? ''} ${smtp?.username ?? ''}`);
-  return normalize(query).split(/\s+/).filter(Boolean).every(term => haystack.includes(term));
+type Section = 'imap' | 'preferences' | 'smtp' | 'manage';
+const connectionTerms = 'password credentials encryption server host port tls starttls username login passwort benutzername zugang verschlusselung';
+const sections: Record<Section, string> = {
+  imap: connectionTerms + ' incoming imap address adresse name kontoname allgemein empfang posteingang',
+  smtp: connectionTerms + ' outgoing smtp versand senden postausgang send',
+  preferences: 'retrieval polling interval refresh check checks every minutes manual signature sender name absender absendername signatur unterschrift abruf abrufintervall abrufzeiten intervall automatisch hintergrund manuell minuten',
+  manage: 'remove entfernen loschen delete'
 };
+function accountSections(query: string, account?: MailAccountSummary, smtp?: SmtpConfig) {
+  // Match labels and saved public account metadata only. Never index form values.
+  const common = normalizeSettingsText(`accounts settings mail e-mail email mailbox konto konten postfach bearbeiten andern konfiguration ${account?.name ?? ''} ${account?.email ?? ''}`);
+  const terms = normalizeSettingsText(query).split(/\s+/).filter(term => term && !common.includes(term));
+  const names = { imap: account?.host, preferences: account?.senderName, smtp: smtp?.host, manage: '' };
+  return (Object.keys(sections) as Section[]).filter(section => {
+    const text = sections[section] + ' ' + normalizeSettingsText(names[section] ?? '');
+    return terms.every(term => text.includes(term));
+  });
+}
 
 function useReportedStatus(status: MailAccountStatus, onStatus: (status: MailAccountStatus) => void) {
   useLayoutEffect(() => { onStatus(status); }, [status, onStatus]);
@@ -167,8 +180,8 @@ function SmtpSettings({ account, config, suggestions, onDismissSuggestion, searc
   </details>;
 }
 
-function AccountGroup({ account, smtp, suggestions, onDismissSuggestion, searchQuery, autoOpen, onStatus, onTest, onSave, onRemove, onTestSmtp, onSaveSmtp }: MailSuggestionProps & {
-  account: MailAccountSummary; smtp?: SmtpConfig; searchQuery: string; autoOpen: boolean; onStatus(id: string, status: MailAccountStatus): void;
+function AccountGroup({ account, smtp, suggestions, onDismissSuggestion, searchQuery, hits, single, autoOpen, onStatus, onTest, onSave, onRemove, onTestSmtp, onSaveSmtp }: MailSuggestionProps & {
+  account: MailAccountSummary; smtp?: SmtpConfig; searchQuery: string; hits: Section[]; single: boolean; autoOpen: boolean; onStatus(id: string, status: MailAccountStatus): void;
   onTest(input: MailAccountInput): Promise<void>; onSave(input: MailAccountInput): Promise<void>; onRemove(id: string): Promise<boolean>; onTestSmtp(input: SmtpInput): Promise<void>; onSaveSmtp(input: SmtpInput): Promise<void>;
 }) {
   const [open, setOpen] = useState(autoOpen), [imapStatus, setImapStatus] = useState<MailAccountStatus>('clean'), [smtpStatus, setSmtpStatus] = useState<MailAccountStatus>('clean'), [preferencesStatus, setPreferencesStatus] = useState<MailAccountStatus>('clean');
@@ -189,14 +202,27 @@ function AccountGroup({ account, smtp, suggestions, onDismissSuggestion, searchQ
     catch (reason) { setError((c, language) => accountIssue(reason, language) || c.removeFail); }
     finally { setRemoving(false); }
   }
-  return <details ref={group} className="mail-account-group" data-account-id={account.id} data-status={status} hidden={!matchesAccount(searchQuery, account, smtp)} open={!!searchQuery.trim() || open} onToggle={event => { if (event.target === event.currentTarget && !searchQuery.trim()) setOpen(event.currentTarget.open); }}>
-    <summary className="mail-account-summary"><Mail size={18} aria-hidden="true" /><span className="mail-account-summary-title"><strong>{account.name}</strong><small>{account.email}</small><span className="mail-account-connection-status"><span><CheckCircle2 size={11} aria-hidden="true" />{copy.receiving}</span><span className={smtp ? '' : 'incomplete'}>{smtp ? <CheckCircle2 size={11} aria-hidden="true" /> : null}{smtp ? copy.sending : copy.noSending}</span></span></span>{status !== 'clean' && <span className="mail-account-summary-state">{busy ? copy.busy : copy.pending}</span>}<ChevronDown size={16} className="mail-account-chevron" aria-hidden="true" /></summary>
-    <div className="mail-account-group-content"><ImapSettings account={account} suggestions={suggestions.filter(item => item.kind === 'account')} onDismissSuggestion={onDismissSuggestion} searchQuery={searchQuery} peerBusy={smtpStatus === 'busy' || preferencesStatus === 'busy' || removing} onTest={onTest} onSave={onSave} onStatus={imapChanged} /><MailPreferences account={account} suggestions={suggestions.filter(item => item.kind === 'mail-preferences')} onDismissSuggestion={onDismissSuggestion} searchQuery={searchQuery} peerBusy={imapStatus === 'busy' || smtpStatus === 'busy' || removing} onStatus={preferencesChanged} /><SmtpSettings account={account} config={smtp} suggestions={suggestions.filter(item => item.kind === 'smtp')} onDismissSuggestion={onDismissSuggestion} searchQuery={searchQuery} peerBusy={imapStatus === 'busy' || preferencesStatus === 'busy' || removing} peerDirty={imapStatus === 'dirty'} onTest={onTestSmtp} onSave={onSaveSmtp} onStatus={smtpChanged} /><div className="mail-account-manage"><button type="button" className="mail-account-remove" title={dirty ? copy.finishFirst : copy.removeHint} aria-label={copy.removeNamed(account.name)} disabled={busy || dirty} onClick={() => void remove()}><Trash2 size={14} aria-hidden="true" />{copy.remove}</button></div>{error && <p className="mail-account-feedback error" role="alert">{error}</p>}</div>
+  const searching = !!searchQuery.trim();
+  const [expansion, setExpansion] = useState<{ query: string; open: boolean }>();
+  const expanded = searching ? (expansion?.query === searchQuery ? expansion.open : single) : open;
+  const focused = searching && hits.length === 1;
+  const searchLabel = focused && ({ imap: copy.account, preferences: copy.preferences, smtp: copy.outgoing, manage: copy.remove }[hits[0]]);
+  return <details ref={group} className="mail-account-group" data-account-id={account.id} data-focused={focused || undefined} data-status={status} hidden={!hits.length} open={expanded}>
+    <summary className="mail-account-summary" onClick={event => {
+      event.preventDefault();
+      if (searching) setExpansion({ query: searchQuery, open: !expanded });
+      else setOpen(!expanded);
+    }}><Mail size={18} aria-hidden="true" /><span className="mail-account-summary-title"><strong>{account.name}{searchLabel && ' · ' + searchLabel}</strong><small>{account.email}</small><span className="mail-account-connection-status"><span><CheckCircle2 size={11} aria-hidden="true" />{copy.receiving}</span><span className={smtp ? '' : 'incomplete'}>{smtp ? <CheckCircle2 size={11} aria-hidden="true" /> : null}{smtp ? copy.sending : copy.noSending}</span></span></span>{status !== 'clean' && <span className="mail-account-summary-state">{busy ? copy.busy : copy.pending}</span>}<ChevronDown size={16} className="mail-account-chevron" aria-hidden="true" /></summary>
+    <div className="mail-account-group-content">
+      <div hidden={!hits.includes('imap')}><ImapSettings account={account} suggestions={suggestions.filter(item => item.kind === 'account')} onDismissSuggestion={onDismissSuggestion} searchQuery={focused ? searchQuery : ''} peerBusy={smtpStatus === 'busy' || preferencesStatus === 'busy' || removing} onTest={onTest} onSave={onSave} onStatus={imapChanged} /></div>
+      <div hidden={!hits.includes('preferences')}><MailPreferences account={account} suggestions={suggestions.filter(item => item.kind === 'mail-preferences')} onDismissSuggestion={onDismissSuggestion} searchQuery={focused ? searchQuery : ''} peerBusy={imapStatus === 'busy' || smtpStatus === 'busy' || removing} onStatus={preferencesChanged} /></div>
+      <div hidden={!hits.includes('smtp')}><SmtpSettings account={account} config={smtp} suggestions={suggestions.filter(item => item.kind === 'smtp')} onDismissSuggestion={onDismissSuggestion} searchQuery={focused ? searchQuery : ''} peerBusy={imapStatus === 'busy' || preferencesStatus === 'busy' || removing} peerDirty={imapStatus === 'dirty'} onTest={onTestSmtp} onSave={onSaveSmtp} onStatus={smtpChanged} /></div>
+      <div className="mail-account-manage" hidden={!hits.includes('manage')}><button type="button" className="mail-account-remove" title={dirty ? copy.finishFirst : copy.removeHint} aria-label={copy.removeNamed(account.name)} disabled={busy || dirty} onClick={() => void remove()}><Trash2 size={14} aria-hidden="true" />{copy.remove}</button></div>{error && <p className="mail-account-feedback error" role="alert">{error}</p>}</div>
   </details>;
 }
 
-export function MailAccounts({ accounts, smtpConfigs, onTest, onSave, onRemove, onTestSmtp, onSaveSmtp, onStatusChange, searchQuery = '', suggestions, onDismissSuggestion }: MailSuggestionProps & {
-  accounts: MailAccountSummary[]; smtpConfigs: SmtpConfig[]; onTest(input: MailAccountInput): Promise<void>; onSave(input: MailAccountInput): Promise<void>; onRemove(id: string): Promise<boolean>; onTestSmtp(input: SmtpInput): Promise<void>; onSaveSmtp(input: SmtpInput): Promise<void>; onStatusChange?(status: MailAccountStatus): void; searchQuery?: string;
+export function MailAccounts({ accounts, smtpConfigs, onTest, onSave, onRemove, onTestSmtp, onSaveSmtp, onStatusChange, searchQuery = '', onSearchMatch, suggestions, onDismissSuggestion }: MailSuggestionProps & {
+  accounts: MailAccountSummary[]; smtpConfigs: SmtpConfig[]; onTest(input: MailAccountInput): Promise<void>; onSave(input: MailAccountInput): Promise<void>; onRemove(id: string): Promise<boolean>; onTestSmtp(input: SmtpInput): Promise<void>; onSaveSmtp(input: SmtpInput): Promise<void>; onStatusChange?(status: MailAccountStatus): void; searchQuery?: string; onSearchMatch?(match: boolean): void;
 }) {
   const [statuses, setStatuses] = useState<Record<string, MailAccountStatus>>({}), [newStatus, setNewStatus] = useState<MailAccountStatus>('clean');
   const copy = useAccountText(), locale = useUiLocale();
@@ -215,10 +241,20 @@ export function MailAccounts({ accounts, smtpConfigs, onTest, onSave, onRemove, 
   const newSuggestions = supported.filter(item => item.kind === 'account' && !item.targetId);
   useEffect(() => { if (newSuggestions.length) setNewOpen(true); }, [newSuggestions.at(-1)?.token]);
   const unavailable = suggestions.filter(item => !supported.includes(item) || (!newSuggestions.includes(item) && !accounts.some(account => account.id === item.targetId)));
+  const searching = !!searchQuery.trim();
+  const rows = accounts.map(account => {
+    const smtp = smtpConfigs.find(item => item.accountId === account.id);
+    return { account, smtp, hits: accountSections(searchQuery, account, smtp) };
+  });
+  const hitCount = rows.filter(row => row.hits.length).length;
+  const addKeywords = normalizeSettingsText(copy.add + ' add account konto hinzufügen neues konto');
+  const addMatch = normalizeSettingsText(searchQuery).split(/\s+/).every(term => addKeywords.includes(term));
+  const hasMatch = hitCount > 0 || addMatch || accountSections(searchQuery).length > 0;
+  useEffect(() => { if (searching) onSearchMatch?.(hasMatch); }, [searching, onSearchMatch, hasMatch]);
   return <div className="mail-accounts">
     {unavailable.map(item => <div key={item.token} className="mail-account-feedback error" role="status">{supported.includes(item) ? copy.missing : copy.invalidSuggestion} <button type="button" onClick={() => onDismissSuggestion(item.token)}>{copy.dismiss}</button></div>)}
-    {accounts.length > 0 && <section className="mail-account-list" aria-label={copy.accounts}>{accounts.map(account => <AccountGroup key={account.id} account={account} smtp={smtpConfigs.find(config => config.accountId === account.id)} suggestions={supported.filter(item => item.targetId === account.id)} onDismissSuggestion={onDismissSuggestion} searchQuery={searchQuery} autoOpen={createdIdentity === accountIdentity(account)} onStatus={reportAccount} onTest={onTest} onSave={onSave} onRemove={onRemove} onTestSmtp={onTestSmtp} onSaveSmtp={onSaveSmtp} />)}</section>}
-    <details className="mail-account-form-group" data-new-account open={!!searchQuery.trim() || newOpen} onToggle={event => { if (event.target === event.currentTarget && !searchQuery.trim()) setNewOpen(event.currentTarget.open); }}><summary><span><MailPlus size={17} aria-hidden="true" /><strong>{copy.add}</strong></span><ChevronDown size={16} aria-hidden="true" /></summary><ImapSettings suggestions={newSuggestions} onDismissSuggestion={onDismissSuggestion} searchQuery={searchQuery} peerBusy={false} onTest={onTest} onSave={onSave} onStatus={reportNew} onSaved={input => { setNewOpen(false); setCreatedIdentity(accountIdentity(input)); setNotice(c => c.setUpOutgoing); }} /></details>
+    {accounts.length > 0 && <section className="mail-account-list" aria-label={copy.accounts}>{rows.map(({ account, smtp, hits }) => <AccountGroup key={account.id} account={account} smtp={smtp} hits={hits} single={hitCount === 1} suggestions={supported.filter(item => item.targetId === account.id)} onDismissSuggestion={onDismissSuggestion} searchQuery={searchQuery} autoOpen={createdIdentity === accountIdentity(account)} onStatus={reportAccount} onTest={onTest} onSave={onSave} onRemove={onRemove} onTestSmtp={onTestSmtp} onSaveSmtp={onSaveSmtp} />)}</section>}
+    <details className="mail-account-form-group" data-new-account hidden={searching && hitCount > 0 && !addMatch} open={searching ? !hitCount : newOpen} onToggle={event => { if (event.target === event.currentTarget && !searchQuery.trim()) setNewOpen(event.currentTarget.open); }}><summary><span><MailPlus size={17} aria-hidden="true" /><strong>{copy.add}</strong></span><ChevronDown size={16} aria-hidden="true" /></summary><ImapSettings suggestions={newSuggestions} onDismissSuggestion={onDismissSuggestion} searchQuery={searchQuery} peerBusy={false} onTest={onTest} onSave={onSave} onStatus={reportNew} onSaved={input => { setNewOpen(false); setCreatedIdentity(accountIdentity(input)); setNotice(c => c.setUpOutgoing); }} /></details>
     {notice && <p className="mail-account-feedback success" role="status">{notice}</p>}
   </div>;
 }

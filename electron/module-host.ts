@@ -16,7 +16,7 @@ import { ATTENTION_PULSE_MS, MAX_ATTENTION, MAX_MODULE_ATTENTION, attentionAckno
 import { moduleReferenceInputSchema, moduleReferenceSchema, type ModuleReference } from '../shared/references';
 import { MEMORY_CONTEXT_CHARS, MEMORY_MAX_ITEMS, MEMORY_QUERY_CHARS, MEMORY_TIMEOUT_MS, memoryRecallRequestSchema, memoryRecallSnapshotSchema, moduleMemoryResultSchema, type MemoryRecallRequest, type MemoryRecallSnapshot } from '../shared/module-memory';
 
-import { moduleEventSchema, type ModuleEvent, type ModuleEventRecipient, type ModuleEventDelivery } from '../shared/module-events';
+import { moduleEventSchema, type ModuleEventRecipient, type ModuleEventDelivery } from '../shared/module-events';
 import { enqueueModuleEvent, dropModuleEvents, reconcileModuleEventGrants, moduleEventQueueStatus } from './store';
 import { ModuleEventDispatcher } from './module-events';
 

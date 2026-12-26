@@ -93,7 +93,7 @@ export function ModuleRepositories({ preparation, installedModules, moduleBusy, 
   const [error, setError] = useFormFeedback(copy, locale), [notice, setNotice] = useFormFeedback(copy, locale);
   const [statuses, setStatuses] = useState<Record<string, EditStatus>>({});
   const [sourceFilter, setSourceFilter] = useState(''), [query, setQuery] = useState('');
-  const [sourcesOpen, setSourcesOpen] = useState(false), [catalogOpen, setCatalogOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState<boolean>(), [catalogOpen, setCatalogOpen] = useState(true);
   const [searchGroups, setSearchGroups] = useState({ sources: true, catalog: true });
   const searching = !!searchQuery.trim();
   useEffect(() => { if (searching) setSearchGroups({ sources: true, catalog: true }); }, [searchQuery]);
@@ -138,7 +138,7 @@ export function ModuleRepositories({ preparation, installedModules, moduleBusy, 
     setOperation(`install:${sourceId}:${moduleId}`); setError(''); setNotice('');
     try {
       await window.workspace.installRepositoryModule({ sourceId, moduleId, version }); await reload();
-      setNotice((copy, locale) => locale === 'de' ? `${moduleId} ${version} ist installiert. Zur Ausführung bitte freigeben und aktivieren.` : `${moduleId} ${version} installed. Approve and enable it to use it.`);
+      setNotice(copy => copy.installNotice(moduleId, version));
     } catch (reason) { setError((copy, locale) => formError(reason, copy.installError, locale)); }
     finally { setOperation(''); }
   }
@@ -158,20 +158,20 @@ export function ModuleRepositories({ preparation, installedModules, moduleBusy, 
   return <div className="module-repositories">
     {loading && <p role="status">{copy.loadingSources}</p>}
     {(error || state.error) && <p className="repository-feedback error" role="alert">{error || formDetail(state.error, locale)}</p>}{notice && <p className="repository-feedback" role="status">{notice}</p>}
-    <details className="workspace-settings-group" open={searching ? searchGroups.sources : sourcesOpen}>
-      <summary onClick={event => { event.preventDefault(); if (searching) setSearchGroups(current => ({ ...current, sources: !current.sources })); else setSourcesOpen(value => !value); }}><span><strong>{copy.sources}</strong><small>{state.sources.length.toLocaleString(locale)} {state.sources.length === 1 ? copy.repository : copy.repositories}{dirty ? ' · ' + copy.changes : ''}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
+    <details className="workspace-settings-group" open={searching ? searchGroups.sources : sourcesOpen ?? !state.sources.length}>
+      <summary onClick={event => { event.preventDefault(); if (searching) setSearchGroups(current => ({ ...current, sources: !current.sources })); else setSourcesOpen(value => !(value ?? !state.sources.length)); }}><span><strong>{copy.sources}</strong><small>{state.sources.length.toLocaleString(locale)} {state.sources.length === 1 ? copy.repository : copy.repositories}{dirty ? ' · ' + copy.changes : ''}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
       <div className="repository-sources">
         {state.sources.map(source => <RepositoryEditor key={source.id} source={source} preparation={preparedSource === source.id ? preparation : undefined} locked={blocked || moduleBusy} onSave={save} onRemove={remove} onStatus={setEditorStatus} />)}
         <RepositoryEditor preparation={!preparedSource ? preparation : undefined} locked={loading || blocked || moduleBusy} onSave={save} onRemove={remove} onStatus={setEditorStatus} />
         {preparedSource && !loading && !state.sources.some(source => source.id === preparedSource) && <p className="repository-feedback error" role="alert">{copy.missingSource}</p>}
       </div>
     </details>
-    <details className="workspace-settings-group" open={searching ? searchGroups.catalog : catalogOpen}>
+    <details className="workspace-settings-group" hidden={!state.sources.length} open={searching ? searchGroups.catalog : catalogOpen}>
       <summary onClick={event => { event.preventDefault(); if (searching) setSearchGroups(current => ({ ...current, catalog: !current.catalog })); else setCatalogOpen(value => !value); }}><span><strong>{copy.catalog}</strong><small>{state.modules.length.toLocaleString(locale)} {state.modules.length === 1 ? copy.module : copy.modules}{updates > 0 ? ` · ${updates.toLocaleString(locale)} ${updates === 1 ? copy.updateNoun : copy.updatesNoun} ${locale === 'de' ? 'verfügbar' : 'available'}` : ''}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
       <div className="repository-catalog">
         <div className="repository-catalog-toolbar"><input type="search" value={query} placeholder={copy.search} aria-label={copy.searchLabel} onChange={event => setQuery(event.target.value)} /><select aria-label={copy.filter} value={sourceFilter} onChange={event => setSourceFilter(event.target.value)}><option value="">{copy.allSources}</option>{state.sources.map(source => <option key={source.id} value={source.id}>{source.title}</option>)}</select><button type="button" disabled={loading || blocked || !state.sources.length} onClick={() => void refresh(sourceFilter || undefined)}><RefreshCw size={14} aria-hidden="true" />{operation.startsWith('refresh') ? copy.loading : copy.load}</button></div>
         <div className="repository-source-statuses">{state.sources.filter(source => !sourceFilter || source.id === sourceFilter).map(source => <div key={source.id} className={source.status === 'error' ? 'error' : ''}><span><strong>{source.title}</strong> · {source.status === 'unloaded' ? copy.unloaded : source.status === 'loading' ? copy.loading : source.status === 'error' ? formDetail(source.error, locale) || copy.unavailable : `${source.moduleCount.toLocaleString(locale)} ${source.moduleCount === 1 ? copy.module : copy.modules}`}{source.checkedAt && <small>{copy.checked} {new Date(source.checkedAt).toLocaleString(locale)}</small>}</span>{source.status !== 'loading' && <button type="button" disabled={blocked} aria-label={locale === 'de' ? `Katalog von ${source.title} laden` : `Load catalog from ${source.title}`} title={copy.load} onClick={() => void refresh(source.id)}><RefreshCw size={13} aria-hidden="true" /></button>}</div>)}</div>
-        {filtered.length === 0 && <p className="repository-empty" role="status">{!state.sources.length ? copy.addFirst : query.trim() ? copy.noMatches : state.sources.some(source => (!sourceFilter || source.id === sourceFilter) && source.status === 'unloaded') ? copy.loadFirst : state.sources.some(source => (!sourceFilter || source.id === sourceFilter) && source.status === 'error') ? copy.checkAccess : copy.empty}</p>}
+        {filtered.length === 0 && <p className="repository-empty" role="status">{query.trim() ? copy.noMatches : state.sources.some(source => (!sourceFilter || source.id === sourceFilter) && source.status === 'unloaded') ? copy.loadFirst : state.sources.some(source => (!sourceFilter || source.id === sourceFilter) && source.status === 'error') ? copy.checkAccess : copy.empty}</p>}
         <div className="repository-module-list">{filtered.map(item => {
           const installed = installedModules.find(module => module.id === item.id);
           const source = state.sources.find(source => source.id === item.sourceId);

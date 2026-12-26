@@ -8,7 +8,7 @@
 .settings-search button:hover{background:#edf0f6;color:var(--ink)}
 .settings-category-picker{display:none}
 .settings-category-nav{display:flex;flex:1;min-height:0;flex-direction:column;gap:3px;margin-top:12px;overflow-y:auto;overflow-x:hidden;padding:2px}
-.settings-category-nav button{display:flex;flex:none;align-items:center;gap:9px;width:100%;min-height:34px;padding:8px 9px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:12px;font-weight:600;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.settings-category-nav button{display:flex;flex:none;align-items:center;gap:9px;width:100%;min-height:30px;padding:5px 9px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:12px;font-weight:600;text-align:left;white-space:normal;overflow-wrap:anywhere}
 .settings-category-nav button svg{flex:none}
 .settings-category-nav button:hover{background:#e2e6ef;color:var(--ink)}
 .settings-category-nav button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -18,7 +18,7 @@
 .settings-content-heading{margin-bottom:14px}
 .settings-content-heading h1{margin:0;font-size:19px;line-height:1.25;letter-spacing:-.3px}
 .settings-content-heading p{margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.4}
-.settings-result-category{margin:20px 1px 8px;font-size:12px;color:var(--muted)}
+.settings-result-category{margin:8px 1px 8px;font-size:12px;color:var(--muted)}
 .workspace-settings-group{margin-bottom:8px;border:1px solid var(--line);border-radius:9px;background:#fff;overflow:hidden}
 .workspace-settings-group>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:49px;padding:10px 12px;list-style:none;cursor:pointer}
 .workspace-settings-group>summary::-webkit-details-marker{display:none}
@@ -135,3 +135,13 @@
   .installed-module-settings .module-management-row>div { flex-basis:calc(100% - 26px); }
   .installed-module-settings .module-management-row>button { margin-left:26px; }
 }
+
+.settings-category-nav > [role="group"] { flex: none; }
+.settings-nav-heading { padding: 6px 9px 3px; font-size: 10px; font-weight: 650; color: var(--muted); letter-spacing: .045em; text-transform: uppercase; }
+.settings-category-nav > div:first-child .settings-nav-heading { padding-top: 0; }
+.settings-module-switch { display:flex; flex-wrap:wrap; gap:3px; width:fit-content; padding:3px; border:1px solid var(--line); background:var(--canvas); border-radius:8px; margin-bottom:12px; }
+.settings-module-switch button { background:transparent; color:var(--muted); font:inherit; font-size:12px; font-weight:600; padding:5px 12px; border:0; border-radius:5px; min-height:29px; }
+.settings-module-switch button[aria-pressed="true"], .settings-module-switch button:hover { color:var(--accent-dark); background: var(--accent-soft); }
+.installed-module-count { padding:10px 12px; color:var(--muted); font-size:12px; }
+.installed-module-details button { margin: 4px 0; }
+.settings-view .module-management [hidden] { display:none; }

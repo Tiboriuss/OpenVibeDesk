@@ -2,7 +2,7 @@
 
 [Repository overview](../../README.md) · [Documentation](../../docs/README.md)
 
-The gallery follows Atlas Studio, a fictional team preparing a website launch. The original English Electron captures are from 19 November 2026. The MCP views were refreshed on 26 November for v0.1.14. The OVD-Bar, Mail and Settings show the development checkout on 1 December.
+The gallery follows Atlas Studio, a fictional team preparing a website launch. The original English Electron captures are from 19 November 2026. The MCP views were refreshed on 26 November for v0.1.14. The OVD-Bar and Mail show the development checkout on 1 December. The Settings capture was refreshed on 25 December 2026 for the grouped navigation and catalog tabs.
 
 | Image | What it shows |
 | --- | --- |
@@ -14,7 +14,7 @@ The gallery follows Atlas Studio, a fictional team preparing a website launch. T
 | [Files](files.png) | The project brief, its text preview and the action to reference it in chat. |
 | [MCP](mcp.png) | The studio's connected HTTP server, negotiated protocol version and two tool definitions awaiting review. |
 | [MCP tool permissions](mcp-tools.png) | Two previously name-approved tools appear unchecked after an upgrade. Open **Tool definition** to review either tool before saving permissions. |
-| [Settings](settings.png) | The required Assistant and the three optional bundled modules. |
+| [Settings](settings.png) | The required Assistant, four optional bundled modules and direct links to module settings. |
 
 ## Refreshing the gallery
 

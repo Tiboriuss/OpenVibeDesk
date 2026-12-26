@@ -1,6 +1,8 @@
 export const settingsText = {
   de: {
     search: 'Einstellungen durchsuchen', searchPlaceholder: 'Einstellungen suchen …', clearSearch: 'Suche löschen',
+    assistant: 'Assistent', app: 'App', systemGroup: 'System', modules: 'Module', management: 'Verwalten',
+    speech: 'Spracheingabe', installedTab: 'Installiert', catalogTab: 'Katalog', configure: 'Einstellungen',
     categories: 'Einstellungskategorien', results: 'Suchergebnisse',
     noResults: 'Keine Einstellung gefunden', matchingCategories: (count: number) => count === 1 ? 'Treffer in einer Kategorie' : `Treffer in ${count.toLocaleString('de')} Kategorien`,
     languageSaveFailed: 'Sprache konnte nicht gespeichert werden. Bitte erneut auswählen.', textSizeSaveFailed: 'Textgröße konnte nicht gespeichert werden. Bitte erneut auswählen.',
@@ -15,6 +17,8 @@ export const settingsText = {
   },
   en: {
     search: 'Search settings', searchPlaceholder: 'Search settings…', clearSearch: 'Clear search',
+    assistant: 'Assistant', app: 'App', systemGroup: 'System', modules: 'Modules', management: 'Manage',
+    speech: 'Voice input', installedTab: 'Installed', catalogTab: 'Catalog', configure: 'Settings',
     categories: 'Settings categories', results: 'Search results',
     noResults: 'No matching settings', matchingCategories: (count: number) => count === 1 ? 'Results in one category' : `Results in ${count.toLocaleString('en')} categories`,
     languageSaveFailed: 'Could not save the language. Select it again to retry.', textSizeSaveFailed: 'Could not save the text size. Select it again to retry.',

@@ -6,6 +6,8 @@ export const MAX_ATTENTION = 100;
 export const attentionKeySchema = z.string().min(1).max(80).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/);
 export const moduleAttentionInputSchema = z.object({
   key: attentionKeySchema,
+  // Unspecified keeps the original module-or-settings acknowledgement.
+  acknowledgeOn: z.enum(['open', 'settings', 'explicit']).optional(),
   message: z.string().trim().min(1).max(160).refine(value => !/[\u0000-\u001f\u007f-\u009f]/.test(value))
 }).strict();
 export type ModuleAttentionInput = z.infer<typeof moduleAttentionInputSchema>;

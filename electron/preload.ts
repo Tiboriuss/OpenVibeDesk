@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { ModuleViewCloseAction, ModuleViewCloseStatus } from '../shared/modules';
 import type { AppUpdateStatus } from '../shared/app-updates';
 import type { WorkspaceApi } from '../shared/model';
@@ -127,6 +127,7 @@ const api: WorkspaceApi = {
   countMail: request => ipcRenderer.invoke('mail:count', request),
   onMailQueryResults: callback => { showMailQuery = callback; if (pendingMailQuery) { const event = pendingMailQuery; pendingMailQuery = undefined; callback(event); } return () => { if (showMailQuery === callback) showMailQuery = undefined; }; },
   openExternalLink: url => ipcRenderer.invoke('chat:open-external-link', url),
+  openAiSettings: () => ipcRenderer.invoke('ai:settings:open'),
   openAgentSettings: () => ipcRenderer.invoke('agent:settings:open'),
   getAgentSettings: () => ipcRenderer.invoke('agent:settings:get'),
   saveAgentSettings: input => ipcRenderer.invoke('agent:settings:save', input),
@@ -225,6 +226,7 @@ const api: WorkspaceApi = {
   listSmtpSettings: () => ipcRenderer.invoke('smtp:settings:list'),
   testSmtpSettings: input => ipcRenderer.invoke('smtp:settings:test', input),
   saveSmtpSettings: input => ipcRenderer.invoke('smtp:settings:save', input),
+  draftAttachmentIssues: draftId => ipcRenderer.invoke('mail:draft:attachments', draftId),
   getDraftSaveState: draftId => ipcRenderer.invoke('mail:draft:save-state', draftId),
   saveDraft: draftId => ipcRenderer.invoke('mail:draft:save', draftId),
   onDraftSaveState: callback => { const listener = (_event: Electron.IpcRendererEvent, state: import('../shared/drafts').DraftSaveState) => callback(state); ipcRenderer.on('mail:draft:save-state', listener); return () => ipcRenderer.removeListener('mail:draft:save-state', listener); },
@@ -235,7 +237,6 @@ const api: WorkspaceApi = {
   testMailAccount: input => ipcRenderer.invoke('mail:accounts:test', input),
   saveMailAccount: input => ipcRenderer.invoke('mail:accounts:save', input),
   saveMailPreferences: input => ipcRenderer.invoke('mail:preferences:save', input),
-  onMailInboxChanged: callback => { const listener = (_event: Electron.IpcRendererEvent, event: { accountId: string }) => callback(event); ipcRenderer.on('mail:inbox-changed', listener); return () => ipcRenderer.removeListener('mail:inbox-changed', listener); },
   removeMailAccount: id => ipcRenderer.invoke('mail:accounts:remove', id),
   reportMailView: (view, requestId) => ipcRenderer.send('mail:view-context', view, requestId),
   searchMail: request => ipcRenderer.invoke('mail:search', request),
@@ -243,7 +244,7 @@ const api: WorkspaceApi = {
   listMailFolders: accountId => ipcRenderer.invoke('mail:folders:list', accountId),
   listMailMessages: (accountId, folder, cursor) => ipcRenderer.invoke('mail:messages:list', accountId, folder, cursor),
   getCachedMail: (accountId, folder, messageId) => ipcRenderer.invoke('mail:message:cached', accountId, folder, messageId),
-  onMailMessageChanged: callback => { const listener = (_event: Electron.IpcRendererEvent, message: import('../shared/mail').ImapMessage) => callback(message); ipcRenderer.on('mail:message-changed', listener); return () => ipcRenderer.removeListener('mail:message-changed', listener); },
+  onMailMessageChanged: callback => { const listener = (_event: Electron.IpcRendererEvent, message: import('../shared/mail').ImapMessage, reason?: 'read') => callback(message, reason); ipcRenderer.on('mail:message-changed', listener); return () => ipcRenderer.removeListener('mail:message-changed', listener); },
   setMailDisplay: (id, patch) => ipcRenderer.invoke('mail:message:display', id, patch),
   openMailLink: (id, url) => ipcRenderer.invoke('mail:message:open-link', id, url),
   onShowMailText: callback => { const listener = (_event: Electron.IpcRendererEvent, request: { emailId: string; cursor?: string; limit?: number }) => callback(request); ipcRenderer.on('mail:text:show', listener); return () => ipcRenderer.removeListener('mail:text:show', listener); },
@@ -253,8 +254,14 @@ const api: WorkspaceApi = {
   loadMailBody: messageId => ipcRenderer.invoke('mail:message:body', messageId),
   loadMailPreviews: messageIds => ipcRenderer.invoke('mail:previews', messageIds),
   cancelMailPreviews: () => ipcRenderer.invoke('mail:previews:cancel'),
-  createMailDraft: (accountId, messageId) => ipcRenderer.invoke('mail:draft:create', accountId, messageId),
+  createMailDraft: (accountId, messageId, mode, includeAttachments) => ipcRenderer.invoke('mail:draft:create', accountId, messageId, mode, includeAttachments),
   downloadMailAttachment: (messageId, index) => ipcRenderer.invoke('mail:attachment:download', messageId, index),
+  organizeMail: request => ipcRenderer.invoke('mail:organize', request),
+  onMailOrganized: callback => {
+    const listener = (_event: Electron.IpcRendererEvent, result: import('../shared/mail-organize').MailOrganizeResult) => callback(result);
+    ipcRenderer.on('mail:organized', listener);
+    return () => ipcRenderer.removeListener('mail:organized', listener);
+  },
   setMailRead: (messageId, read) => ipcRenderer.invoke('mail:message:set-read', messageId, read),
   openMailSettings: () => ipcRenderer.invoke('mail:open-settings'),
   onShowMailSettings: callback => { showMailSettings = callback; if (pendingMailSettings) { pendingMailSettings = false; callback(); } return () => { if (showMailSettings === callback) showMailSettings = undefined; }; },
@@ -285,7 +292,9 @@ const api: WorkspaceApi = {
   reconcileChatAction: actionId => ipcRenderer.invoke('chat:action:reconcile', actionId),
   cancelChat: () => ipcRenderer.invoke('chat:cancel'),
   onShowFiles: callback => { showFiles = callback; if (pendingFilesTarget) { const { target } = pendingFilesTarget; pendingFilesTarget = undefined; callback(target); } return () => { if (showFiles === callback) showFiles = undefined; }; },
-  listFiles: path => ipcRenderer.invoke('files:list', path),
-  chooseFile: () => ipcRenderer.invoke('files:choose')
+  chooseFile: () => ipcRenderer.invoke('files:choose'),
+  resolveDroppedFiles: input => ipcRenderer.invoke('files:drop', Array.isArray(input)
+    ? { paths: input.map(file => webUtils.getPathForFile(file)) }
+    : { reference: input })
 };
 contextBridge.exposeInMainWorld('workspace', api);

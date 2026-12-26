@@ -15,7 +15,14 @@ export type MailAccountInput = Omit<MailAccountSummary, 'id'> & { accountId?: st
 export interface MailPreferencesInput { accountId: string; senderName: string; signature: string; pollIntervalSeconds: number; }
 export interface SmtpConfig { accountId: string; host: string; port: number; security: 'tls' | 'starttls'; username: string; useImapCredentials: boolean; hasPassword: boolean; }
 export type SmtpInput = Omit<SmtpConfig, 'hasPassword'> & { password?: string };
-export interface ImapFolder { path: string; name: string; delimiter: string; specialUse?: string; selectable: boolean; }
+export interface ImapFolder {
+  path: string;
+  name: string;
+  delimiter: string;
+  specialUse?: string;
+  specialUseSource?: 'extension' | 'user' | 'name';
+  selectable: boolean;
+}
 export interface ImapPageCursor { beforeUid: number; uidValidity: string; }
 export interface ImapMessagePage { messages: ImapMessage[]; nextCursor?: ImapPageCursor; }
 export interface MailPreview { emailId: string; preview: string; }
@@ -38,7 +45,11 @@ export interface ImapMessage {
   display?: import('./mail-display').MailDisplayState;
   bodyLoaded: boolean;
   attachments: { name: string; size: number; part: string; mediaType?: string }[];
+  attachmentsTruncated?: boolean;
+  recipientsTruncated?: boolean;
   read: boolean;
+  flagged?: boolean;
+  canRestore?: boolean;
   accountId?: string;
   accountName?: string;
   folder?: string;

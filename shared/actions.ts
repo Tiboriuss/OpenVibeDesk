@@ -1,14 +1,20 @@
 import { z } from 'zod';
 import type { WorkspaceState, WorkspaceWindow, WindowKind, Draft } from './model';
 
+const attachmentFile = z.object({ path: z.string().min(1).max(4096), name: z.string().min(1).max(255), size: z.number().nonnegative() });
+
 export const uiActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('open_window'), kind: z.enum(['mail', 'chat', 'draft', 'files', 'settings', 'sessions']) }),
   z.object({ type: z.literal('focus_window'), windowId: z.string() }),
   z.object({ type: z.literal('read_email'), emailId: z.string() }),
   z.object({ type: z.literal('create_draft'), replyTo: z.string().optional() }),
-  z.object({ type: z.literal('update_draft'), draftId: z.string(), patch: z.object({ to: z.string().max(500).optional(), cc: z.string().max(500).optional(), bcc: z.string().max(500).optional(), accountId: z.string().max(100).optional(), subject: z.string().max(1000).optional(), body: z.string().max(100000).optional() }).strict() }),
+  z.object({ type: z.literal('update_draft'), draftId: z.string(), patch: z.object({ to: z.string().max(5000).optional(), cc: z.string().max(5000).optional(), bcc: z.string().max(5000).optional(), accountId: z.string().max(100).optional(), subject: z.string().max(1000).optional(), body: z.string().max(100000).optional() }).strict() }),
   z.object({ type: z.literal('open_file_manager') }),
-  z.object({ type: z.literal('attach_file'), draftId: z.string(), file: z.object({ path: z.string(), name: z.string(), size: z.number().nonnegative() }) }),
+  z.object({
+    type: z.literal('attach_file'), draftId: z.string(),
+    file: z.union([attachmentFile, z.array(attachmentFile).min(1).max(20)]),
+    replace: z.object({ index: z.number().int().nonnegative(), expectedPath: z.string() }).optional()
+  }),
   z.object({ type: z.literal('remove_attachment'), draftId: z.string(), index: z.number().int().nonnegative() }),
   z.object({ type: z.literal('request_user_input'), prompt: z.string().max(2000) })
 ]);
@@ -66,8 +72,17 @@ export function applyUiAction(state: WorkspaceState, raw: unknown): ActionResult
       return { state: { ...state, drafts: state.drafts.map(d => d.id === action.draftId ? { ...d, ...action.patch, updatedAt: draftUpdatedAt(d) } : d) }, message: 'Draft updated' };
     }
     case 'attach_file': {
-      if (!state.drafts.some(d => d.id === action.draftId)) throw new Error('Draft not found');
-      return { state: { ...state, drafts: state.drafts.map(d => d.id === action.draftId ? { ...d, attachments: [...d.attachments, action.file], updatedAt: draftUpdatedAt(d) } : d) }, message: 'File attached' };
+      const draft = state.drafts.find(d => d.id === action.draftId);
+      if (!draft) throw new Error('Draft not found');
+      const attachments = [...draft.attachments];
+      if (action.replace) {
+        if (Array.isArray(action.file)) throw new Error('Choose a single replacement file.');
+        const { index, expectedPath } = action.replace;
+        if (attachments[index]?.path !== expectedPath) throw new Error('Attachment changed. Select the file again.');
+        attachments[index] = action.file;
+      } else attachments.push(...(Array.isArray(action.file) ? action.file : [action.file]));
+      const updated = { ...draft, attachments, updatedAt: draftUpdatedAt(draft) };
+      return { state: { ...state, drafts: state.drafts.map(d => d === draft ? updated : d) }, message: 'File attached' };
     }
     case 'remove_attachment': {
       const draft = state.drafts.find(d => d.id === action.draftId);

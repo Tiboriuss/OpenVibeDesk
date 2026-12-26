@@ -15,6 +15,8 @@ const MENU_ID = '__ovd_bar_menu__';
 const SAVE_ISSUE_ID = '__workspace_save_issue__';
 
 /** Presentation only: module navigation and Bar configuration keep their Host services. */
+const acknowledgeOnOpen = (notice: ModuleAttention) => !notice.acknowledgeOn || notice.acknowledgeOn === 'open';
+
 export function OvdBar({ settings, entries, modules, attention, updateAvailable, error, saveIssue, onShowSaveIssue, onNavigate, onError }: {
   settings?: Settings;
   entries: WorkspaceNavigationEntry[];
@@ -36,7 +38,7 @@ export function OvdBar({ settings, entries, modules, attention, updateAvailable,
   const [presentationError, setPresentationError] = useState<string>();
   const [focusedId, setFocusedId] = useState<string>();
   const element = useRef<HTMLDivElement>(null), navigation = useRef<HTMLDivElement>(null);
-  const liveNavigation = useRef({ entries, onNavigate });
+  const liveNavigation = useRef({ entries, onNavigate, attention });
   const interaction = useRef({ hovered: false, focused: false });
   const revealFocus = useRef(false);
   const revealPointerArea = useRef<{ left: number; top: number; right: number; bottom: number } | undefined>(undefined);
@@ -72,7 +74,8 @@ export function OvdBar({ settings, entries, modules, attention, updateAvailable,
       if (!selected || !offered.some(entry => entry.id === selected.id)) return;
       const live = liveNavigation.current;
       const entry = live.entries.find(item => matchesBarMenuSelection(item, selected));
-      if (entry) await live.onNavigate(entry, selected.noticeIds);
+      if (entry) await live.onNavigate(entry, live.attention.filter(notice =>
+        selected.noticeIds.includes(notice.id) && acknowledgeOnOpen(notice)).map(notice => notice.id));
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -107,7 +110,7 @@ export function OvdBar({ settings, entries, modules, attention, updateAvailable,
     window.addEventListener('focus', focus); window.addEventListener('blur', blur);
     return () => { mounted = false; stop(); window.removeEventListener('focus', focus); window.removeEventListener('blur', blur); };
   }, []);
-  useLayoutEffect(() => { liveNavigation.current = { entries, onNavigate }; });
+  useLayoutEffect(() => { liveNavigation.current = { entries, onNavigate, attention }; });
   useLayoutEffect(() => {
     if (!collapsed && revealFocus.current) { revealFocus.current = false; focusButton(activeId); }
   }, [collapsed]);
@@ -177,7 +180,7 @@ export function OvdBar({ settings, entries, modules, attention, updateAvailable,
         return <button type="button" className={`ovd-bar-button${entry.id === 'assistant' ? ' ovd-bar-assistant' : ''}`} key={entry.id} data-bar-id={entry.id}
           tabIndex={activeId === entry.id ? 0 : -1} aria-label={label} title={label}
           onFocus={() => { setFocusedId(entry.id); }}
-          onClick={() => { setFocusedId(entry.id); void onNavigate(entry, notices.map(notice => notice.id)).catch(reason => onError(reason instanceof Error ? reason.message : String(reason))); }}>
+          onClick={() => { setFocusedId(entry.id); void onNavigate(entry, notices.filter(acknowledgeOnOpen).map(notice => notice.id)).catch(reason => onError(reason instanceof Error ? reason.message : String(reason))); }}>
           <span className="module-attention-icon">{entry.id === 'assistant' ? <BrandMark variant="app" size={Math.round(bar.barSize * .75)} /> : <Icon size={iconSize} aria-hidden="true" />}{notices.length > 0 && <ModuleAttentionDot pulseUntil={Math.max(0, ...notices.map(notice => notice.pulseUntil))} />}</span>
         </button>;
       })}</div>

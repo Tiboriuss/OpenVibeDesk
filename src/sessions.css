@@ -12,7 +12,8 @@
 .session-card.is-current { background:var(--accent-soft); }
 .session-main { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; column-gap:9px; min-width:0; flex:1; }
 .session-open { display:block; width:100%; min-height:24px; padding:0; border:0; border-radius:3px; background:transparent; color:var(--ink); text-align:left; font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.session-open:hover { color:var(--accent-dark); }
+.session-open:disabled { opacity:.58; cursor:default; }
+.session-open:hover:not(:disabled) { color:var(--accent-dark); }
 .session-main p { grid-column:1/-1; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--muted); margin:0; }
 .session-main small { font-size:10px; color:var(--muted); }
 .session-main form { grid-column:1/-1; display:flex; gap:5px; flex-wrap:wrap; }
@@ -26,3 +27,14 @@
 .sessions-empty { color:var(--muted); font-size:12px; padding:25px; text-align:center; }
 .large-text .session-open { font-size:14px; }.large-text .session-main p { font-size:13px; }.large-text .session-main small { font-size:12px; }
 @media (max-width:480px) { .sessions-new span { display:none; }.sessions-new { width:32px; padding:0; }.sessions-list { padding:0 6px; }.session-card { gap:6px; } }
+
+.session-picker { width:min(440px,calc(100% - 24px)); height:min(500px,calc(100% - 60px)); padding:0; border:1px solid var(--line); border-radius:12px; color:var(--ink); }
+.session-picker[open] { display:flex; flex-direction:column; }
+.session-picker::backdrop { background:rgb(24 32 59 / .25); }
+.session-picker>header { display:flex; align-items:center; justify-content:space-between; padding:6px 6px 0 12px; }
+.session-picker h2 { font-size:13px; margin:0; }
+.session-picker .sessions-page { flex:1; min-height:0; }
+.session-picker .sessions-toolbar { padding-top:5px; }
+.session-picker .session-card { position:relative; }
+.session-picker .session-open:not(:disabled)::after { content:''; position:absolute; inset:0; }
+.session-picker .session-card:has(.session-open:hover:not(:disabled)) { background:var(--accent-soft); }

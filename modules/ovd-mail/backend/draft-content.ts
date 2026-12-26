@@ -36,7 +36,7 @@ const publicSave = (state: DraftSaveState) => ({ ...state, ...(state.error ? { e
 function publicDraft(draft: Draft, list = false) {
   const attachmentLimit = list ? 3 : 20, subjectLimit = list ? 240 : 1000, addressLimit = list ? 240 : 500;
   return {
-    id: draft.id, accountId: draft.accountId, replyTo: draft.replyTo,
+    id: draft.id, accountId: draft.accountId, replyTo: draft.replyTo, mode: draft.mode,
     to: excerpt(draft.to, addressLimit), cc: excerpt(draft.cc, addressLimit), bcc: excerpt(draft.bcc, addressLimit),
     subject: excerpt(draft.subject, subjectLimit), updatedAt: draft.updatedAt,
     deliveryStatus: draft.deliveryStatus ?? 'draft', deliveryError: excerpt(draft.deliveryError, 500),
@@ -44,7 +44,7 @@ function publicDraft(draft: Draft, list = false) {
     ...(draft.rejectedRecipients ? { rejectedRecipients: draft.rejectedRecipients.slice(0, 20).map(value => excerpt(value, 500)!) } : {}),
     ...(!list ? { inReplyTo: draft.inReplyTo, references: draft.references?.slice(-20) } : {}),
     attachmentCount: draft.attachments.length,
-    attachments: draft.attachments.slice(0, attachmentLimit).map(({ name, size }, index) => ({ index, name: excerpt(name, 240)!, size })),
+    attachments: draft.attachments.slice(0, attachmentLimit).map(({ name, size, forwarded }, index) => ({ index, name: excerpt(name, 240)!, size, ...(forwarded ? { localCopy: true } : {}) })),
     metadataTruncated: draft.attachments.length > attachmentLimit || draft.attachments.some(item => item.name.length > 240) || draft.subject.length > subjectLimit || [draft.to, draft.cc, draft.bcc].some(value => (value?.length ?? 0) > addressLimit) || (draft.deliveryError?.length ?? 0) > 500 || (draft.sentCopy?.error?.length ?? 0) > 500 || (draft.rejectedRecipients?.length ?? 0) > 20 || !!draft.rejectedRecipients?.some(value => value.length > 500) || (!list && (draft.references?.length ?? 0) > 20)
   };
 }

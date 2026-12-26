@@ -13,6 +13,7 @@ export const mailFilterSchema = z.object({
   to: text.optional(),
   subject: text.optional(),
   read: z.boolean().optional().describe('false zählt oder findet nur ungelesene Nachrichten; true nur gelesene.'),
+  flagged: z.boolean().optional().describe('true findet oder zählt markierte Nachrichten (Stern), false nur unmarkierte. Unabhängig vom Gelesen-Status.'),
   received: timeRangeSchema.optional().describe('Empfangszeit nach IMAP-INTERNALDATE, mit lokaler Zeitzone und exklusivem Zeitraumende.')
 }).strict();
 

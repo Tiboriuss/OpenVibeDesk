@@ -1,103 +1,87 @@
 # Settings design
 
-[Documentation index](README.md) · [Architecture](architecture.md) · [Desktop interaction rules](desktop-interaction.md) · [Brand guide](brand.md) · [Mail design](mail-design.md) · [Building modules](../CONTRIBUTING.md#building-modules)
+[Documentation index](README.md) · [Getting started](getting-started.md) · [Desktop interaction](desktop-interaction.md) · [Module authoring](../CONTRIBUTING.md#building-modules)
 
-The settings concept comes from the shared user-supplied design guide: a compact desktop interface informed by the task-focused navigation of Raycast and VS Code. Show current state and frequently used options first; reveal detail when needed.
-
-This is a continuing product contract. **Current implementation** notes describe existing behavior; explicitly listed future additions are not available features. This document does not translate or rename the application's current UI labels.
+This guide describes the v0.1.17 interface and the rules for adding settings. A person should be able to find a control, identify what it affects and tell whether a change has been saved.
 
 ## Navigation and presentation
 
-- Use a separate, resizable settings window with a global search, icon-based category navigation and compact setting rows. Adapt navigation and controls to narrow windows.
-- Organize categories around the user's tasks. Add Mail, Agent, MCP or another category when the corresponding feature exists, rather than displaying empty placeholders.
-- Put related settings in expandable groups. Summaries show useful current state without exposing secrets. Allow several groups to remain open, preserve their state during use, and temporarily reveal relevant groups during search.
-- Group Mail settings **per account**: name and email identify the account, followed by editable IMAP incoming and SMTP outgoing details. Prefill existing accounts; test and save incoming/outgoing connections separately. Preserve other accounts' unsaved edits.
-- Use clear labels and short help text. Reveal technical detail when useful. Support keyboard operation, visible focus and accessible icon labels.
-- Keep persistent help tied to the current task or a setting the user can change. Put migration history and background implementation details in documentation rather than adding unrelated information groups.
+[SettingsView](../src/SettingsView.tsx) uses the same groups in the sidebar and the narrow-window picker. Search stays available beside or above the navigation. The OVD-Bar’s item order is independent of these groups.
 
-**Current implementation:** [SettingsView](../src/SettingsView.tsx) combines core categories with available module contributions from the [frontend registry](../src/module-registry.tsx). The core covers AI connection/access, Agent, display, OVD-Bar appearance/behavior, Diagnostics, app Updates and module management. Mail and MCP contribute their own settings through their manifests and frontend adapters. Wide windows keep a scrollable category list beside the form. Narrow windows put a native category picker beside global search. Both use the same registry, including installed module categories, and preserve draft form values.
+| Group | Destinations | Typical task |
+| --- | --- | --- |
+| Assistant | AI & connection, Voice input, Agent | Choose a model, configure dictation or adjust task limits. |
+| App | Appearance, OVD-Bar | Change language, text size, window pinning or the bar. |
+| Modules | Manage, then module contributions in their declared order | Install a module, edit a mail account or configure an MCP server. |
+| System | Updates, Diagnostics | Check versions or collect a diagnostic export. |
 
-Settings for an optional module's chat presentation belong in that module's contributed settings and use its own validated functions for UI and Assistant access. Keep their labels, defaults and persistence in the module rather than adding domain-specific controls to core settings. For example, a memory provider can read its own saved display preference and return the standard [memory presentation hint](module-memory.md#chat-presentation). Successful empty retrievals are silent by default; failure and truncation warnings remain visible. The host supplies the presentation contract, not a built-in memory preference.
+Use compact rows for frequent choices. Keep related fields in expandable groups with a useful summary. Allow several groups to remain open. Give icons accessible names, keep focus visible and reserve permanent help text for information needed at the control.
 
-Mail's current account forms live in [MailAccounts](../modules/ovd-mail/frontend/MailAccounts.tsx). MCP server forms live in [McpSettings](../modules/ovd-mcp/frontend/McpSettings.tsx). These domain forms remain with their modules rather than expanding a monolithic core settings page.
+**AI & connection** groups connection, models and workspace access under Chat. **Save chat settings** belongs inside that form. **Voice input** saves independently. Saving one form preserves pending changes in the other.
 
-Each Mail account groups **Account & incoming mail · IMAP**, **Sender, signature & mail checks** and **Outgoing mail · SMTP**. Save and connection-test actions sit inside the group they affect. Changing the outgoing sender name, signature or polling interval has its own save action. Other account and connection edits stay in their forms.
+**Email** groups settings by account. The summary identifies the name, address and connection status. Each account has **Account & incoming mail · IMAP**, **Sender, signature & mail checks** and **Outgoing mail · SMTP**. Test and save IMAP and SMTP separately. Preserve the account ID and other forms’ edits. [Mail settings workflow](getting-started.md#add-a-mail-account)
 
-Mail shows Assistant suggestions inside the affected account and group. Each changed field shows its current form value and the proposal. Conflicts with manual edits start unchecked. **Apply to form** stages the selected values, **Dismiss** skips the proposal, and the group's Save action persists the form. Additional proposals for the same group can be reviewed in order while Settings is open. The suggestion view only accepts fields declared by the module. Credentials stay in the account form. [Mail settings workflow](getting-started.md#add-a-mail-account)
-
-Module-contributed category icons can show a small attention dot, shared with the OVD-Bar. A new hint breathes briefly, then remains static; reduced motion disables breathing. Visiting a concrete module category acknowledges its currently captured hints, while later arrivals remain. See the [module attention contract](../CONTRIBUTING.md#module-attention-indicators).
-
-Under **AI & connection**, **Chat** and **Voice input** are expandable groups with independent forms. Chat contains the connection, models and workspace-access sections, followed by **Save chat settings** inside its border. Speech settings have their own save action inside their group. Saving one preserves pending changes in the other. Search and Assistant preparation reveal the relevant group; ordinary category navigation and collapse keep unsaved inputs intact.
+A module can publish a dot beside its category. Visiting a category acknowledges only notices that accept a settings visit. Mail clears an arrival notice after displaying the freshly loaded inbox for that account. See [module attention indicators](../CONTRIBUTING.md#module-attention-indicators).
 
 ### Selection controls
 
-In **Appearance**, **Interface language** and **Text size** use the same compact row. Each has one visible label and a native dropdown showing the current value. The choice applies immediately. Use this pattern for other independent preferences with a short list of options. Use an expandable group when several related fields belong together, as in an account’s connection settings.
+Use [SettingsChoiceRow](../src/SettingsChoiceRow.tsx) for a standalone preference with a short list of choices. **Interface language** and **Text size** in Appearance are examples. Give each control one visible, associated label. Show the current value in a native dropdown and keep native keyboard behavior.
 
-Inside the host renderer, use [SettingsChoiceRow](../src/SettingsChoiceRow.tsx) for standalone choices. Adjacent selects align to the same trailing edge and share `--settings-choice-width`. In a multi-field form, a select may fill its field column. Host and bundled module settings share [the settings stylesheet](../src/settings-view.css), which defines the control’s height, typography, padding, border, background, indicator and focus treatment. Allow the label and control to reflow when translated text or a larger font needs more space.
-
-Associate each label with its select and preserve native keyboard interaction. Check the rows together in English and German at the largest supported text size and in a narrow window. For an isolated module settings page, reproduce the same pattern inside its [self-contained HTML entry](../CONTRIBUTING.md#html-views). The iframe owns its styles.
+Adjacent selects share `--settings-choice-width` and align to the same trailing edge. In a multi-field form, a select may fill its column. Use the [shared stylesheet](../src/settings-view.css) for height, type, padding, border, background, indicator and focus. Let labels and controls reflow at larger text sizes. An isolated module owns its iframe styles and should reproduce this pattern in its [HTML entry](../CONTRIBUTING.md#html-views).
 
 ## Search and extensibility
 
-- Search across categories, including closed groups. Use labels, descriptions, IDs and common synonyms.
-- Register new settings with the shared navigation/search metadata. Module providers, Mail and integrations contribute real controls; do not imply that a missing integration exists.
-- Keep the settings category order separate from workspace navigation order.
-- Filters for changed/advanced values, externally shareable deep links, and settings import/export are possible future additions.
+The [settings registry](../src/settings-registry.ts) matches normalized terms against category titles, entry labels, descriptions and synonyms. Installed modules also match by name or ID. A search can reveal a closed group temporarily. Changing the query, clearing it or switching categories preserves edits in mounted forms.
 
-**Current implementation:** [settings-registry](../src/settings-registry.ts) supplies core categories, setting metadata and normalized matching. Module settings add manifest titles, descriptions and keywords to that search. Matching groups can open temporarily while their ordinary expanded state remains separate. A module form is mounted when first visited and retained while its category is hidden, so navigation/search does not routinely discard its draft values. Disabling a module is a separate lifecycle action, not an ordinary category switch.
+- **Bundled adapters** can opt into `dynamicSearch` in the [frontend registry](../src/module-registry.tsx). They match saved public labels locally and report a boolean through `onSearchMatch`. [Mail](../modules/ovd-mail/frontend/MailAccounts.tsx) finds accounts by name or address. Search for “signature” to choose an account, or include an account name to reach its field directly. [MCP](../modules/ovd-mcp/frontend/McpSettings.tsx) finds saved servers by name.
+- **External modules** contribute localized titles, descriptions and keywords through their manifest. The host can match these without inspecting the module’s form. Never index secret values.
+- **Module preferences** stay with their owner, including labels, defaults, storage and Assistant controls. For example, a memory module can use the [chat presentation hint](module-memory.md#chat-presentation) to control whether a successful empty retrieval appears in Chat.
 
-Internal navigation already supports opening a category or a search through the host. That should not be described as a completed external URL/deep-link or import/export feature.
+The Assistant can use `settings.open` with a category, search query or stable section ID. Use a section ID without search text. The direct targets are `ai.connection`, `ai.models`, `ai.speech`, `display.language`, `modules.installed` and `modules.repositories`. These routes are internal to OVD. External deep links, changed-value filters and settings import/export remain possible future work.
 
 ### Interface language
 
-The immediate **Interface language** control belongs to **Appearance**. UI actions and the Assistant’s `settings.update` capability share the same persisted preference. Use stable category and section IDs for navigation from other windows, including the microphone shortcut to `ai.speech`. Localize visible labels, accessible names, search terms and displayed dates or counts together. Keep the stored data and routing IDs independent of the display language. See [choosing the interface language](getting-started.md#choose-the-interface-language).
+**Appearance → Interface language** and `settings.update` share the persisted language preference. Localize visible labels, accessible names, search terms, dates and counts together. Keep stored data and routing IDs independent of display language. [Choose a language](getting-started.md#choose-the-interface-language) · [Localization guide](localization.md)
 
 ### Assistant window pin
 
-The Assistant title bar has its own reversible pin, also available under **Appearance → Keep Assistant on top**. Its pressed state is visible and available to screen readers. Pinning changes the window's stacking level. It preserves the current keyboard focus and the minimized or closed state. The setting defaults to off. Apple Stickies and Microsoft PowerToys use a comparable per-window action. Electron supplies the native window level on supported desktops. [Apple Stickies](https://support.apple.com/en-ie/guide/stickies/welcome/mac) · [Microsoft PowerToys](https://learn.microsoft.com/en-us/windows/powertoys/always-on-top) · [Electron BrowserWindow](https://www.electronjs.org/docs/latest/api/browser-window#winsetalwaysontopflag-level-relativelevel)
+The title-bar pin and **Appearance → Keep Assistant on top** control the same preference. It defaults to off. Pinning changes the stacking level on supported desktops, preserves focus and leaves minimized or closed windows in their existing state. Expose the pressed state visually and to screen readers. [Electron window levels](https://www.electronjs.org/docs/latest/api/browser-window#winsetalwaysontopflag-level-relativelevel) · [Apple Stickies](https://support.apple.com/en-ie/guide/stickies/welcome/mac) · [Microsoft PowerToys](https://learn.microsoft.com/en-us/windows/powertoys/always-on-top)
 
 ### OVD-Bar appearance and order
 
-The **OVD-Bar** category groups orientation, size, placement and background opacity separately from foreground/idle-collapse behavior. Controls are compact, searchable and backed by the same validated settings service as the Assistant. **… → Customize OVD-Bar…** opens this category directly. See the [OVD-Bar guide](ovd-bar.md) for behavior, defaults and platform limits.
+**… → Customize OVD-Bar…** opens the `dock` category. Separate orientation, size, placement and opacity from foreground and idle-collapse behavior. The Assistant uses `settings.update` for preferences, `bar.get` for actual geometry and `bar.move` for placement. [OVD-Bar guide](ovd-bar.md)
 
-The sliders save at the end of a pointer or keyboard adjustment, or on blur; other bar controls save immediately. Failed saves retain the edited values with a retry action. Appearance/behavior and entry order have separate resets. The Assistant can change preferences through `settings.update`, inspect actual geometry through `bar.get`, and place the bar through `bar.move`; internal category ID `dock` remains stable.
-
-Its **Items and order** group arranges the **actual available workspace navigation entries** with Up/Down actions. It uses the same catalog as the live OVD-Bar.
-
-- Save a custom order immediately and apply it across windows and after restart.
-- Append newly available contributions after saved entries when a custom order exists.
-- Retain positions for disabled or temporarily unavailable entries, so reactivation restores their place.
-- Reset to the module/core defaults with the standard-order action.
-- Preserve keyboard focus during movement, show saving/failure state and restore the actual saved order after a failure.
-
-**Current implementation:** [NavigationOrderSettings](../src/NavigationOrderSettings.tsx) and [shared navigation logic](../shared/navigation.ts) provide this behavior through `Settings.navigationOrder`. The assistant can use `navigation.get` and `navigation.move` through the same validated persistence path. This does not reorder the settings categories or enable disabled modules.
+**Items and order** uses the live navigation catalog. Moving an entry preserves keyboard focus and saves its position across windows and restarts. A custom order retains temporarily unavailable entries and appends new ones. Reset order independently of bar appearance. The [order editor](../src/NavigationOrderSettings.tsx), `navigation.get` and `navigation.move` share the [navigation rules](../shared/navigation.ts) and `Settings.navigationOrder`.
 
 ### Agent execution and context
 
-The Agent category separates execution limits from context and tool selection. Its global context controls default to a total budget of 128,000 and an answer reserve of 8,192. At least 4,096 must remain for input. The Host measures the complete serialized request conservatively as one UTF-8 byte per estimated input token; it does not discover a deployment's real context window or promise a provider-enforced output limit.
+Agent separates execution limits from context and tool selection. The default total budget is 128,000 with 8,192 reserved for the answer. At least 4,096 must remain for input. The host conservatively counts one estimated input token per UTF-8 byte in the complete serialized request. Provider limits may differ.
 
-The same allocation covers history, reference and memory snapshots, tool schemas and accumulated results. Older history and completed result exchanges can be compacted without repeating actions. A request that still cannot fit stops visibly with a route back to Agent settings. Saving a larger budget applies to new runs; it does not resume a stopped run. See the [context contract](architecture.md#whole-request-context-budget), [diagnostic measurements](diagnostics.md#context-budget-records) and [validated defaults](../shared/agent-settings.ts).
+History, references, memory snapshots, tool schemas and results share that budget. OVD can compact earlier exchanges without repeating work. If the request still does not fit, the run stops with a route back to Agent settings. Changing the budget applies to new runs. [Context contract](architecture.md#whole-request-context-budget) · [Diagnostics](diagnostics.md#context-budget-records) · [Validated defaults](../shared/agent-settings.ts)
 
 ## Saving, recovery and security
 
-- Apply simple preferences immediately, with errors shown and the actual saved state restored on failure.
-- Save credentials and related connection settings explicitly as a coherent operation. Keep each independent form’s save controls and feedback inside its visible group boundary; never place a category-wide-looking Save button between independent groups.
-- Preserve unsaved input across category navigation, search and group collapse. Do not silently lose it when closing the window. Make dirty, busy, saved and failed states understandable.
-- Where useful, let users reset an individual changed value or group to its default.
-- Keep secrets in the local encrypted credential store. Do not include them in summaries, search data or model context, and do not read stored values back into ordinary forms.
+| Change | Save and recovery behavior |
+| --- | --- |
+| Appearance and navigation order | Save immediately. Restore the saved choice after a failure. |
+| OVD-Bar layout and behavior | Sliders commit when the adjustment ends or focus leaves the control. Other changes save immediately. Retain failed edits for retry. |
+| Connections, Agent, voice, mail accounts and module sources | Put Save, status, errors and relevant tests inside the form they affect. Protect pending edits through [window close handling](../electron/main.ts). |
+| MCP tool access | Use **Save permissions** separately. Present the current description, inputs, outputs and behavior hints when a definition changes. [MCP guide](../modules/ovd-mcp/README.md) |
 
-**Current implementation:** display preferences, OVD-Bar controls and navigation order use immediate saves, with the slider commit points described above. Navigation-order failures restore the saved order; OVD-Bar form failures retain pending values for retry. AI, Agent, Mail connections and MCP server/tool settings use their respective explicit save controls. [Main-process persistence and close handling](../electron/main.ts) combine the reported dirty/busy states of those forms. In-progress operations block closing; unsaved edits use a visible discard decision. Existing password/token fields indicate stored state without returning their secret value. A save operation that fails must not be presented as completed.
+Keep saved credentials in the local encrypted store. Show whether a value exists without repopulating secret fields. Report failures visibly. A busy form can block closing, and pending edits require an explicit discard decision.
 
-A prepared assistant change is not an applied setting. For protected configuration, the assistant opens the appropriate form and supplies allowed public fields; the user reviews and saves them. Existing unsaved inputs must survive that preparation flow. MCP tool permissions use a separate **Save permissions** action. When a tool definition changes, its review shows the current description, inputs, outputs and behavior hints. See [MCP module behavior](../modules/ovd-mcp/README.md) and [architecture](architecture.md).
+For protected settings the Assistant can prepare public fields for review. In Mail, compare each proposal with the current form. Conflicting edits start unchecked. **Apply to form** stages selected fields, **Dismiss** skips the proposal and Save persists the group. Further proposals can wait in order.
 
-The saved “Without confirmations” mode (`Ohne Abfragen` in the current UI) governs individual confirmations for requested assistant actions that need approval, such as sending, destructive actions and protected settings. Ordinary requested domain reads and view navigation already work autonomously with Workspace tools enabled, including in the default confirmation mode; do not add a separate Mail access toggle or per-message read approval. The mode does not let the assistant enable itself, read credentials, approve new/changed third-party module code or expand configured MCP tool permissions. Explain immediate changes, prepared changes and user-saved access settings distinctly.
+**Without confirmations** applies to individual requested Assistant actions such as sending mail. Workspace reads and navigation already work when Workspace tools are enabled. The Assistant cannot enable this mode itself, retrieve stored credentials, approve third-party code or grant MCP tools access.
 
 ## Adding or changing settings
 
-Follow the [module contribution contract](../CONTRIBUTING.md#building-modules) and [brand guide](brand.md). Add metadata and the matching control together, use the existing category/group structure, keep technical detail proportional, and preserve pending edits. Verify narrow-window and keyboard use, a save failure, and the corresponding assistant workflow with synthetic data. Broader filters, external deep links or import/export remain future work until their actual behavior is implemented and checked.
+1. Register metadata, translations, search terms and the control together. Use the [module contract](../CONTRIBUTING.md#building-modules) and [brand guide](brand.md).
+2. Keep the same validated domain service available to the interface and Assistant. Distinguish immediate changes from proposals awaiting review.
+3. Check keyboard navigation in English and German at larger text size and at 450 × 360 pixels. Verify pending edits across searches, category switches and collapse. Exercise a failed save and the corresponding Assistant action using synthetic data. [Review criteria](project-review-2026-11.md#criteria-used)
 
 ## Module sources and installation
 
-The Modules category shows installed modules first, followed by [repository sources/catalogs](module-repositories.md). Technical module descriptions are under Details. Sources/catalogs start collapsed; search or an Assistant-prepared source reveals the relevant controls. Source editors preserve independent unsaved changes across category/search navigation and keep save/remove actions inside their own form. Access tokens use password fields and are never repopulated. Catalogs show per-source loading/errors and distinguish available, installed, update, conflict and incompatible states. Installation and code approval remain separate visible steps. The assistant can prepare source settings and use the same catalog/install service, without receiving credentials or bypassing fingerprint approval.
+Open **Modules → Manage**. **Installed** links to contributed settings and keeps **Disable** under **Details**. **Catalog** holds repositories and packages. With no saved sources, it opens **Module sources** first. After saving a source, load its catalog to see available packages, updates, conflicts and compatibility. Each source retains its own edits, save controls and errors.
 
-Use the [November review](project-review-2026-11.md#criteria-used) as a concrete density and reflow baseline: verify 450×360, larger text and keyboard navigation. Remove repeated explanations before shrinking useful control targets. Keep save errors, pending changes and relevant recovery controls visible.
+The Assistant can prepare a source and request installation through the shared catalog service. Users save credentials locally and approve new or changed code separately. [Repository setup and updates](module-repositories.md)

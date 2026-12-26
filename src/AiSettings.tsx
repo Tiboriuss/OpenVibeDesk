@@ -49,7 +49,7 @@ function ThinkingField({ id, label, value, onChange }: { id: string; label: stri
   return <div className="ai-field"><label htmlFor={id}>{label}</label><select id={id} value={value} onChange={event => onChange(event.target.value as Thinking)}><option value="off">{copy.off}</option><option value="low">{copy.low}</option><option value="medium">{copy.medium}</option><option value="high">{copy.high}</option></select></div>;
 }
 
-export function AiSettings({ searchQuery = '', onClearSearch, preparation }: { searchQuery?: string; onClearSearch?(): void; preparation?: SettingsSuggestion }) {
+export function AiSettings({ searchQuery = '', onClearSearch, preparation, navigation }: { navigation?: { group: 'connection' | 'models' }; searchQuery?: string; onClearSearch?(): void; preparation?: SettingsSuggestion }) {
   const locale = useUiLocale();
   const copy = aiSettingsText[locale];
   const providerLabels: Record<Provider, string> = { 'openai-compatible': copy.compatible, openai: 'OpenAI', azure: 'Azure AI Foundry', chatgpt: 'ChatGPT' };
@@ -81,6 +81,18 @@ export function AiSettings({ searchQuery = '', onClearSearch, preparation }: { s
   const [notice, setNotice] = useFormFeedback(copy, locale);
   const [chatOpen, setChatOpen] = useState(loadChatGroup);
   const [openGroups, setOpenGroups] = useState<AiGroups>(loadGroups);
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!navigation || !configuration) return;
+    setChatOpen(true);
+    setOpenGroups(current => ({ ...current, [navigation.group]: true }));
+    const frame = requestAnimationFrame(() => {
+      const summary = section.current?.querySelector<HTMLElement>(`[data-group="${navigation.group}"] > summary`);
+      summary?.focus();
+      summary?.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [navigation, !!configuration]);
   const urlInput = useRef<HTMLInputElement>(null);
   const discoveryId = useRef(0);
   const urlChanged = !!configuration && baseUrl.trim().replace(/\/+$/, '') !== configuration.baseUrl.replace(/\/+$/, '');
@@ -261,7 +273,7 @@ export function AiSettings({ searchQuery = '', onClearSearch, preparation }: { s
   }
 
   const chatSummary = configuration ? `${providerLabels[provider]}${!configuration.configured ? ' · ' + copy.notConfigured : ''}${dirty ? ' · ' + copy.changes : ''}${error ? ' · ' + copy.error : ''}` : error ? copy.unavailable : copy.loading;
-  return <section className="ai-settings" aria-label={copy.settings}>
+  return <section ref={section} className="ai-settings" aria-label={copy.settings}>
     <details className="workspace-settings-group ai-chat-group" open={searching || chatOpen}>
       <summary onClick={event => { event.preventDefault(); setChatOpen(current => !current); }}><span><strong>Chat</strong><small>{chatSummary}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
       <div className="workspace-settings-content">
@@ -269,7 +281,7 @@ export function AiSettings({ searchQuery = '', onClearSearch, preparation }: { s
     <SettingsPreparationNotice suggestion={prepared.pending} blocked={dirty || busy || chatGptBusy} onApply={prepared.accept} onDismiss={prepared.dismiss} />
     {prepared.pending && dirty && <button className="ai-inline-button" type="button" disabled={busy || chatGptBusy} onClick={resetCurrentChanges}>{copy.discardMine}</button>}
     {configuration && <form className="ai-form" noValidate onSubmit={event => void save(event)}><fieldset className="ai-fields" disabled={busy || chatGptBusy}>
-      <details className="ai-section" hidden={searching && !matches('connection')} open={groupOpen('connection')} onToggle={event => onGroupToggle('connection', event.currentTarget.open)}>
+      <details className="ai-section" data-group="connection" hidden={searching && !matches('connection')} open={groupOpen('connection')} onToggle={event => onGroupToggle('connection', event.currentTarget.open)}>
       <summary><span><strong>{copy.connection}</strong><small>{providerLabels[configuration.provider]} · {configuration.provider === 'chatgpt' ? chatGptStatus?.authenticated ? chatGptStatus.planAccess ? copy.activePlan : copy.noPlan : copy.signInRequired : <>{configuration.configured ? (() => { try { const url = new URL(configuration.baseUrl); return url.host || copy.savedEndpoint; } catch { return copy.savedEndpoint; } })() : copy.notConfigured} · {configuration.hasApiKey ? copy.keyStored : copy.noKey}</>}{connectionChanged ? ' · ' + copy.changes : ''}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
       <div className="ai-section-content">
       <div className="ai-field"><label htmlFor="ai-provider">{copy.provider}</label><select id="ai-provider" value={provider} onChange={event => changeProvider(event.target.value as Provider)}><option value="openai-compatible">{copy.compatibleLocal}</option><option value="openai">OpenAI</option><option value="azure">Azure AI Foundry / Azure OpenAI</option><option value="chatgpt">ChatGPT</option></select><p>{provider === 'azure' ? copy.azureHint : provider === 'chatgpt' ? copy.chatGptHint : provider === 'openai' ? copy.openAiHint : copy.compatibleHint}</p></div>
@@ -290,7 +302,7 @@ export function AiSettings({ searchQuery = '', onClearSearch, preparation }: { s
       {configuration.hasApiKey && !credentialChanged && <button className="ai-remove" type="button" disabled={busy} onClick={() => void removeKey()}><Trash2 size={14} /> {copy.removeKey}</button>}
       </>}
       </div></details>
-      <details className="ai-section" hidden={searching && !matches('models')} open={groupOpen('models')} onToggle={event => onGroupToggle('models', event.currentTarget.open)}>
+      <details className="ai-section" data-group="models" hidden={searching && !matches('models')} open={groupOpen('models')} onToggle={event => onGroupToggle('models', event.currentTarget.open)}>
       <summary><span><strong>{copy.models}</strong><small>{copy.smart} {configuration.smartModel || copy.unset} {copy.simple} {configuration.simpleModel || copy.unset}{smartModel !== configuration.smartModel || simpleModel !== configuration.simpleModel || smartThinking !== configuration.smartThinking || simpleThinking !== configuration.simpleThinking ? ' · ' + copy.changes : ''}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
       <div className="ai-section-content">
       <div className="ai-models-heading"><p role="status">{discovering ? copy.loadingModels : models.length ? (locale === 'de' ? `${models.length.toLocaleString(locale)} ${models.length === 1 ? 'Modell' : 'Modelle'} gefunden` : `${models.length.toLocaleString(locale)} ${models.length === 1 ? 'model' : 'models'} found`) : copy.noModels}</p><button className="ai-refresh" type="button" disabled={busy || discovering || connectionChanged} onClick={() => void discover()}><RefreshCw size={14} /> {copy.refresh}</button></div>
@@ -306,7 +318,7 @@ export function AiSettings({ searchQuery = '', onClearSearch, preparation }: { s
       </div></details>
       <details className="ai-section" hidden={searching && !matches('workspace')} open={groupOpen('workspace')} onToggle={event => onGroupToggle('workspace', event.currentTarget.open)}>
       <summary><span><strong>{copy.access}</strong><small>{copy.tools} {configuration.workspaceTools ? copy.enabled : copy.disabled} · {configuration.confirmationMode === 'never' ? copy.without : copy.with}{workspaceTools !== configuration.workspaceTools || confirmationMode !== configuration.confirmationMode ? ' · ' + copy.changes : ''}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
-      <div className="ai-section-content"><div className="setting-row ai-tool-row"><div><label htmlFor="workspace-tools">{copy.workspaceTools}</label><p>{copy.toolsHelp}</p></div><input id="workspace-tools" className="setting-toggle" type="checkbox" checked={workspaceTools} onChange={event => setWorkspaceTools(event.target.checked)} /></div>
+      <div className="ai-section-content"><div className="setting-row"><div><label htmlFor="workspace-tools">{copy.workspaceTools}</label><p>{copy.toolsHelp}</p></div><input id="workspace-tools" className="setting-toggle" type="checkbox" checked={workspaceTools} onChange={event => setWorkspaceTools(event.target.checked)} /></div>
       <div className="setting-row ai-confirmation-mode"><div><label htmlFor="ai-confirmation-mode">{copy.without}</label><p id="ai-confirmation-description">{copy.confirmationHelp}</p><p className="ai-setting-default">{copy.confirmationDefault}</p></div><input id="ai-confirmation-mode" className="setting-toggle" type="checkbox" aria-describedby="ai-confirmation-description" checked={confirmationMode === 'never'} onChange={event => setConfirmationMode(event.target.checked ? 'never' : 'ask')} /></div></div>
       </details>
       <div className="ai-actions"><span className="ai-save-hint">{dirty ? copy.unsaved : ''}</span><button className="ai-save" type="submit" disabled={busy || chatGptBusy || !dirty && configuration.configured}>{busy ? copy.saving : copy.save}</button></div>

@@ -17,7 +17,7 @@ function stageTool(changes: Map<string, string | null>, tool: McpToolInfo, check
 type Prepared = { token: number; values: McpPrepareRequest['values'] };
 const newKey = 'new-server';
 const openStorageKey = 'openvibedesk.settings.mcpGroups';
-const genericSearch = 'mcp server verbindung verbindungen stdio http werkzeuge tools integration token bearer oauth anmeldung anmelden abmelden browser pkce client id clientanmeldung basic post client_secret_basic client_secret_post issuer autorisierung autorisierungs authorization authentifizierung token endpoint endpunkt url scopes callback umgebung env argumente programm executable prozess verzeichnis cwd freigabe berechtigung zugriff protokoll audit starten verbinden trennen autostart connection credentials authentication approval permissions integration commands directory environment activity log';
+const genericSearch = 'add hinzufügen mcp server verbindung verbindungen stdio http werkzeuge tools integration token bearer oauth anmeldung anmelden abmelden browser pkce client id clientanmeldung basic post client_secret_basic client_secret_post issuer autorisierung autorisierungs authorization authentifizierung token endpoint endpunkt url scopes callback umgebung env argumente programm executable prozess verzeichnis cwd freigabe berechtigung zugriff protokoll audit starten verbinden trennen autostart connection credentials authentication approval permissions integration commands directory environment activity log';
 const message = (reason: unknown) => {
   const text = reason instanceof Error ? reason.message : String(reason);
   return text.replace(/^Error invoking remote method (['"])mcp:[^'"]+\1:\s*(?:Error:\s*)?/, '');
@@ -32,10 +32,15 @@ function matches(server: McpServerSummary | undefined, query: string): boolean {
   return query.trim().toLocaleLowerCase('de-DE').split(/\s+/).filter(Boolean).every(term => text.includes(term));
 }
 
-export function McpSettings({ searchQuery = '' }: { searchQuery?: string }) {
+export function McpSettings({ searchQuery = '', onSearchMatch }: { searchQuery?: string; onSearchMatch?(match: boolean): void }) {
   const copy = mcpText[useUiLocale()];
   const [servers, setServers] = useState<McpServerSummary[]>([]), [ready, setReady] = useState(false);
   const [error, setError] = useState('');
+  const searching = !!searchQuery.trim();
+  const addOnly = /(?:hinzufügen|hinzufuegen|\badd\b)/i.test(searchQuery);
+  const hits = servers.filter(server => !addOnly && matches(server, searchQuery));
+  const hasMatch = hits.length > 0 || matches(undefined, searchQuery);
+  useEffect(() => { if (searching) onSearchMatch?.(hasMatch); }, [searching, onSearchMatch, hasMatch]);
   const [showNew, setShowNew] = useState(false), [open, setOpen] = useState(loadOpen);
   const [statuses, setStatuses] = useState<Record<string, FormStatus>>({});
   const [pending, setPending] = useState<McpPrepareRequest>();
@@ -84,7 +89,7 @@ export function McpSettings({ searchQuery = '' }: { searchQuery?: string }) {
     {!ready && !error && <p className="mcp-note" role="status">{copy.loading}</p>}
     {pending && <div className="mcp-preparation" role="status"><strong>{copy.pendingSuggestion}</strong><p>{copy.keepEdits}</p><div><button type="button" disabled={!canPrepare(pending)} onClick={() => applyPreparation(pending)}>{copy.applySuggestion}</button><button type="button" onClick={() => setPending(undefined)}>{copy.close}</button></div></div>}
     {showNew && <ServerEditor editorKey={newKey} open={open[newKey] !== false} onToggle={value => setOpen(previous => ({ ...previous, [newKey]: value }))} onStatusChange={statusChanged} onSaved={value => saved(value, true)} onRefresh={refresh} onCancel={() => setShowNew(false)} prepared={prepared?.target === newKey ? prepared.request : undefined}/>}
-    {servers.map(server => <ServerEditor key={server.id} server={server} editorKey={server.id} hidden={!!searchQuery.trim() && !matches(server, searchQuery)} open={!!searchQuery.trim() || !!open[server.id]} onToggle={value => { if (!searchQuery.trim()) setOpen(previous => ({ ...previous, [server.id]: value })); }} onStatusChange={statusChanged} onSaved={value => saved(value, false)} onRefresh={refresh} prepared={prepared?.target === server.id ? prepared.request : undefined}/>) }
+    {servers.map(server => <ServerEditor key={server.id} server={server} editorKey={server.id} hidden={searching && !hits.includes(server)} open={(searching && hits.length === 1) || !!open[server.id]} onToggle={value => { if (!searching || hits.length > 1) setOpen(previous => ({ ...previous, [server.id]: value })); }} onStatusChange={statusChanged} onSaved={value => saved(value, false)} onRefresh={refresh} prepared={prepared?.target === server.id ? prepared.request : undefined}/>) }
     {ready && !servers.length && !showNew && <div className="mcp-empty"><Cable size={22} aria-hidden="true"/><strong>{copy.noServers}</strong><span>{copy.emptyHint}</span></div>}
     {ready && <AuditPanel/>}
   </div>;

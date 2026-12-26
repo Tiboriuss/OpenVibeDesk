@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
+import { createContext, lazy, Suspense, useContext, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Archive, Bot, Calendar, FilePlus2, FileText, Folder, FolderClock, Grid2X2, Mail, Package, Settings, type LucideIcon } from 'lucide-react';
 import { ModuleViewHost } from './ModuleViewHost';
 import { uiText, useUiLocale } from './locale';
@@ -9,14 +9,14 @@ import type { SettingsSuggestion } from './settings-preparation';
 import { coreNavigationEntries, orderNavigationEntries } from '../shared/navigation';
 
 export type ModuleViewProps = { title?: string; state: WorkspaceState; onAction(action: UiAction): Promise<void>; onError(message: string): void };
-export type ModuleSettingsProps = { title?: string; suggestions: SettingsSuggestion[]; onDismissSuggestion(token: number): void; searchQuery: string };
-type FrontendAdapter = { views: Record<string, ComponentType<ModuleViewProps>>; settings: Record<string, ComponentType<ModuleSettingsProps>>; navigationActions?: Record<string, UiAction> };
+export type ModuleSettingsProps = { title?: string; suggestions: SettingsSuggestion[]; onDismissSuggestion(token: number): void; searchQuery: string; onSearchMatch?(match: boolean): void };
+type FrontendAdapter = { views: Record<string, ComponentType<ModuleViewProps>>; settings: Record<string, ComponentType<ModuleSettingsProps>>; dynamicSearch?: string[]; navigationActions?: Record<string, UiAction> };
 
-const MailModuleView = lazy(() => import('./modules/mail').then(module => ({ default: module.MailModuleView })));
-const MailDraftModuleView = lazy(() => import('./modules/mail').then(module => ({ default: module.MailDraftModuleView })));
-const MailModuleSettings = lazy(() => import('./modules/mail').then(module => ({ default: module.MailModuleSettings })));
-const FilesModuleView = lazy(() => import('./modules/files').then(module => ({ default: module.FilesModuleView })));
-const McpModuleSettings = lazy(() => import('./modules/mcp').then(module => ({ default: module.McpModuleSettings })));
+const MailModuleView = lazy(() => import('../modules/ovd-mail/frontend').then(module => ({ default: module.MailModuleView })));
+const MailDraftModuleView = lazy(() => import('../modules/ovd-mail/frontend').then(module => ({ default: module.MailDraftModuleView })));
+const MailModuleSettings = lazy(() => import('../modules/ovd-mail/frontend').then(module => ({ default: module.MailModuleSettings })));
+const FilesModuleView = lazy(() => import('../modules/ovd-files/frontend').then(module => ({ default: module.FilesModuleView })));
+const McpModuleSettings = lazy(() => import('../modules/ovd-mcp/frontend').then(module => ({ default: module.McpModuleSettings })));
 const PdfModuleView = lazy(() => import('../modules/ovd-pdf/frontend').then(module => ({ default: module.PdfModuleView })));
 function ModuleLoading() {
   return <div className="module-host-status" role="status">{uiText[useUiLocale()].moduleLoading}</div>;
@@ -27,7 +27,8 @@ const adapters: Record<string, FrontendAdapter> = {
   'ovd-pdf': { views: { pdf: () => <Suspense fallback={<ModuleLoading />}><PdfModuleView /></Suspense> }, settings: {} },
   'ovd-mcp': {
     views: {},
-    settings: { 'mcp-settings': props => <Suspense fallback={<ModuleLoading />}><McpModuleSettings searchQuery={props.searchQuery} /></Suspense> }
+    dynamicSearch: ['mcp-settings'],
+    settings: { 'mcp-settings': props => <Suspense fallback={<ModuleLoading />}><McpModuleSettings searchQuery={props.searchQuery} onSearchMatch={props.onSearchMatch} /></Suspense> }
   },
   'ovd-files': {
     views: { files: props => <Suspense fallback={<ModuleLoading />}><FilesModuleView {...props} /></Suspense> },
@@ -36,6 +37,7 @@ const adapters: Record<string, FrontendAdapter> = {
   },
   'ovd-mail': {
     views: { mail: ({ state }) => <Suspense fallback={<ModuleLoading />}><MailModuleView state={state} /></Suspense>, draft: ({ state, onAction, onError }) => <Suspense fallback={<ModuleLoading />}><MailDraftModuleView draft={state.drafts.find(draft => draft.id === state.activeDraftId)} onAction={onAction} onError={onError} /></Suspense> },
+    dynamicSearch: ['mail-settings'],
     settings: { 'mail-settings': props => <Suspense fallback={<ModuleLoading />}><MailModuleSettings {...props} /></Suspense> },
     navigationActions: { draft: { type: 'create_draft' } }
   }
@@ -43,7 +45,10 @@ const adapters: Record<string, FrontendAdapter> = {
 const moduleIcons: Record<string, LucideIcon> = { mail: Mail, draft: FilePlus2, compose: FilePlus2, file: FileText, files: Folder, folder: Folder, archive: Archive, settings: Settings, assistant: Bot, chat: Bot, sessions: FolderClock, calendar: Calendar, grid: Grid2X2 };
 export function moduleIcon(name?: string): LucideIcon { return moduleIcons[name ?? ''] ?? Package; }
 
-export function useWorkspaceModules() {
+const WorkspaceModules = createContext<{ modules: ModuleInfo[]; loading: boolean; error: string } | null>(null);
+
+/** One module snapshot per window, shared by navigation, settings and document handlers. */
+export function WorkspaceModulesProvider({ children }: { children: ReactNode }) {
   const locale = useUiLocale();
   const [modules, setModules] = useState<ModuleInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -63,7 +68,14 @@ export function useWorkspaceModules() {
     void load();
     return () => { active = false; unsubscribe(); };
   }, []);
-  return { modules, loading, error: failed ? locale === 'en' ? 'Could not load modules.' : 'Module konnten nicht geladen werden.' : '' };
+  const error = failed ? locale === 'en' ? 'Could not load modules.' : 'Module konnten nicht geladen werden.' : '';
+  return <WorkspaceModules.Provider value={{ modules, loading, error }}>{children}</WorkspaceModules.Provider>;
+}
+
+export function useWorkspaceModules() {
+  const state = useContext(WorkspaceModules);
+  if (!state) throw new Error('useWorkspaceModules requires WorkspaceModulesProvider');
+  return state;
 }
 
 export function moduleViews(modules: ModuleInfo[], openView?: { moduleId: string; viewId: string }) {
@@ -102,7 +114,7 @@ export function moduleSettings(modules: ModuleInfo[], visited?: ReadonlySet<stri
       const categoryId = module.source === 'builtin' ? item.id : `${module.id}:${item.id}`;
       if (module.status !== 'ready' && !(module.status === 'runtime_failed' && item.entry && visited?.has(categoryId))) return [];
       const Component = item.renderer ? adapter?.settings[item.renderer] : typeof ('entry' in item ? item.entry : undefined) === 'string' ? externalView(module.id, item.id, item.lifecycle) : undefined;
-      return Component ? [{ ...item, moduleId: module.id, categoryId, Component }] : [];
+      return Component ? [{ ...item, moduleId: module.id, categoryId, Component, dynamicSearch: item.renderer && adapter?.dynamicSearch?.includes(item.renderer) }] : [];
     });
   }).sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
 }

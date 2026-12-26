@@ -40,9 +40,15 @@ function breadcrumbs(listing?: FileListingPage): { title: string; path: string }
   return [{ title: root, path: root }, ...relative.map((title, index) => ({ title, path: rootPrefix + relative.slice(0, index + 1).join(separator) }))];
 }
 
-export function FilesView({ draft, onAttach }: { draft?: Draft; onAttach(file: { path: string; name: string; size: number }): void | Promise<void> }) {
+export function FilesView({ drafts, activeDraftId, onOpenDraft, onAttach }: {
+  drafts: Draft[]; activeDraftId?: string; onOpenDraft(id: string): void;
+  onAttach(draftId: string, file: { path: string; name: string; size: number }): void | Promise<void> }) {
   const locale = useUiLocale();
   const copy = filesText[locale];
+  const [chosenDraftId, setChosenDraftId] = useState<string>();
+  const [attached, setAttached] = useState<{ id: string; label: string }>();
+  const draft = drafts.find(item => item.id === (chosenDraftId ?? activeDraftId)) ?? (!chosenDraftId && drafts.length === 1 ? drafts[0] : undefined);
+  const draftLabel = (item: Draft) => [item.subject.trim() || copy.untitled, item.to.trim() || dateLabel(item.updatedAt, locale)].join(' · ');
   const hasReader = useDocumentHandlers();
   const canOpenDocument = (entry: FileEntry) => !entry.isDirectory && hasReader(documentMediaType(entry.name));
   const [listing, setListing] = useState<FileListingPage>();
@@ -60,6 +66,7 @@ export function FilesView({ draft, onAttach }: { draft?: Draft; onAttach(file: {
   const browseVersion = useRef(0), previewVersion = useRef(0);
   const currentPath = useRef<string | undefined>(undefined);
   const currentQuery = useRef('');
+  const appliedQuery = useRef('');
   const currentSort = useRef<Pick<FileListRequest, 'sort' | 'direction'>>({ sort: 'name', direction: 'asc' });
   const queryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pageHistory = useRef<{ cursor?: string; offset: number }[]>([{ offset: 0 }]);
@@ -90,17 +97,20 @@ export function FilesView({ draft, onAttach }: { draft?: Draft; onAttach(file: {
     previewVersion.current++;
     setSelected(undefined); setPreview(undefined); setPreviewText(''); setPreviewError(''); setPreviewLoading(false); setNotice('');
   }
-  async function browse(path?: string, selectedId?: string, fromPathEditor = false) {
+  async function browse(path?: string, selectedId?: string, source: 'current' | 'navigate' | 'editor' = 'current') {
+    const fromPathEditor = source === 'editor';
     const version = ++browseVersion.current;
     pathNavigationVersion.current = fromPathEditor ? version : undefined;
     previewVersion.current++;
-    currentPath.current = path;
+    const requestedQuery = source === 'current' ? currentQuery.current : '';
     setLoading(true); setPaging(false); setFilterPending(false); setError(''); setNotice('');
     setSelected(undefined); setPreview(undefined); setPreviewText(''); setPreviewError(''); setPreviewLoading(false);
     try {
-      const result = await window.workspace.filesList({ path, query: currentQuery.current || undefined, ...currentSort.current, limit: 100 });
+      const result = await window.workspace.filesList({ path, query: requestedQuery || undefined, ...currentSort.current, limit: 100 });
       if (version !== browseVersion.current) return;
       pageHistory.current = [{ offset: 0 }]; setPagePosition({ index: 0, offset: 0 });
+      appliedQuery.current = requestedQuery;
+      currentQuery.current = requestedQuery; setQuery(requestedQuery);
       currentPath.current = result.path; setListing(result); listRef.current?.scrollTo({ top: 0 });
       if (fromPathEditor) { setEditingPath(false); setPathDraft(result.path); }
       if (selectedId) {
@@ -114,11 +124,16 @@ export function FilesView({ draft, onAttach }: { draft?: Draft; onAttach(file: {
           setPreview(detail); setPreviewText(detail.text ?? '');
         }
       }
-    } catch (reason) { if (version === browseVersion.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) {
+      if (version === browseVersion.current) {
+        currentQuery.current = appliedQuery.current; setQuery(appliedQuery.current);
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    }
     finally { if (version === browseVersion.current) setLoading(false); if (pathNavigationVersion.current === version) pathNavigationVersion.current = undefined; }
   }
   function navigate(path?: string, selectedId?: string) {
-    setEditingPath(false); clearQueryTimer(); currentQuery.current = ''; setQuery(''); void browse(path, selectedId);
+    setEditingPath(false); clearQueryTimer(); void browse(path, selectedId, 'navigate');
   }
   function editPath() {
     setPathDraft(listing?.path ?? currentPath.current ?? ''); setEditingPath(true);
@@ -126,6 +141,7 @@ export function FilesView({ draft, onAttach }: { draft?: Draft; onAttach(file: {
   function cancelPathEdit() {
     if (pathNavigationVersion.current === browseVersion.current) { browseVersion.current++; setLoading(false); setPaging(false); }
     pathNavigationVersion.current = undefined; currentPath.current = listing?.path;
+    if (!queryTimer.current) { currentQuery.current = appliedQuery.current; setQuery(appliedQuery.current); }
     setEditingPath(false); setError('');
     requestAnimationFrame(() => pathEditButtonRef.current?.focus());
   }
@@ -134,7 +150,7 @@ export function FilesView({ draft, onAttach }: { draft?: Draft; onAttach(file: {
     if (!path || !(/^[\/\\]/.test(path) || /^[A-Za-z]:[/\\]/.test(path) || path === '~' || /^~[/\\]/.test(path))) {
       setError(copy.absolutePath); pathInputRef.current?.focus(); return;
     }
-    clearQueryTimer(); currentQuery.current = ''; setQuery(''); void browse(path, undefined, true);
+    clearQueryTimer(); void browse(path, undefined, 'editor');
   }
   useEffect(() => {
     void browse();
@@ -228,8 +244,12 @@ export function FilesView({ draft, onAttach }: { draft?: Draft; onAttach(file: {
   }
   async function attach(entry: FileEntry) {
     setActionBusy(true); setPreviewError(''); setNotice('');
-    try { await onAttach(entry); setNotice('attached'); }
-    catch (reason) { setPreviewError(reason instanceof Error ? reason.message : String(reason)); }
+    const version = previewVersion.current;
+    try {
+      if (!draft) return;
+      await onAttach(draft.id, { path: entry.path, name: entry.name, size: entry.size });
+      if (version === previewVersion.current) { setAttached({ id: draft.id, label: draftLabel(draft) }); setNotice('attached'); }
+    } catch (reason) { if (version === previewVersion.current) setPreviewError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setActionBusy(false); }
   }
 
@@ -248,10 +268,10 @@ export function FilesView({ draft, onAttach }: { draft?: Draft; onAttach(file: {
     <div className={`ovd-files-pathbar${editingPath ? ' is-editing' : ''}`}>
       {editingPath ? <form className="ovd-files-path-editor" onSubmit={event => { event.preventDefault(); submitPath(); }}><input ref={pathInputRef} aria-label={copy.folderPath} value={pathDraft} maxLength={4096} placeholder={copy.enterAbsolutePath} onChange={event => setPathDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); cancelPathEdit(); } }}/><button type="submit" className="ovd-files-icon" aria-label={copy.openPath} title={copy.openPath}><ArrowRight size={14}/></button><button type="button" className="ovd-files-icon" aria-label={copy.cancelPath} title={copy.cancelShortcut} onClick={cancelPathEdit}><X size={14}/></button></form> : <><nav ref={pathRef} className="ovd-files-path" aria-label={copy.currentPath} title={listing?.path}>{breadcrumbs(listing).map((crumb, index, all) => <span key={crumb.path}>{index > 0 && <ChevronRight size={11} aria-hidden="true"/>}<button type="button" disabled={index === all.length - 1} onClick={() => navigate(crumb.path)} aria-current={index === all.length - 1 ? 'location' : undefined}>{crumb.title}</button></span>)}</nav><button ref={pathEditButtonRef} type="button" className="ovd-files-icon" aria-label={copy.enterPath} title={copy.enterPathShortcut} onClick={editPath}><Pencil size={13}/></button></>}
     </div>
-    <div className="ovd-files-filters"><div className="ovd-files-search"><Search size={14} aria-hidden="true"/><input ref={filterInput} aria-label={copy.filterLabel} placeholder={copy.filterPlaceholder} maxLength={200} value={query} onChange={event => { const value = event.target.value; setQuery(value); currentQuery.current = value; clearQueryTimer(); setFilterPending(true); queryTimer.current = setTimeout(() => { queryTimer.current = undefined; void browse(currentPath.current); }, 200); }}/>{query && <button type="button" aria-label={copy.clearFilter} title={copy.clearFilter} onClick={() => { filterInput.current?.focus(); clearQueryTimer(); currentQuery.current = ''; setQuery(''); void browse(currentPath.current); }}><X size={13}/></button>}</div>
+    <div className="ovd-files-filters"><div className="ovd-files-search"><Search size={14} aria-hidden="true"/><input ref={filterInput} aria-label={copy.filterLabel} placeholder={copy.filterPlaceholder} maxLength={200} value={query} onChange={event => { const value = event.target.value; browseVersion.current++; setLoading(false); setPaging(false); setQuery(value); currentQuery.current = value; clearQueryTimer(); setFilterPending(true); queryTimer.current = setTimeout(() => { queryTimer.current = undefined; void browse(currentPath.current); }, 200); }}/>{query && <button type="button" aria-label={copy.clearFilter} title={copy.clearFilter} onClick={() => { filterInput.current?.focus(); clearQueryTimer(); currentQuery.current = ''; setQuery(''); void browse(currentPath.current); }}><X size={13}/></button>}</div>
       <select aria-label={copy.sort} value={sort} onChange={event => { const value = event.target.value; setSort(value); const [field, direction] = value.split(':'); currentSort.current = { sort: field as FileListRequest['sort'], direction: direction as FileListRequest['direction'] }; clearQueryTimer(); void browse(currentPath.current); }}><option value="name:asc">Name A–Z</option><option value="name:desc">Name Z–A</option><option value="modified:desc">{copy.newest}</option><option value="size:desc">{copy.largest}</option></select>
     </div>
-    {error && <div className="ovd-files-feedback error" role="alert">{error}<button type="button" onClick={() => void browse(currentPath.current)}>{copy.reload}</button></div>}
+    {error && <div className="ovd-files-feedback error" role="alert">{error}<button type="button" onClick={() => editingPath ? submitPath() : void browse(currentPath.current)}>{copy.reload}</button></div>}
     {listing?.warning && <div className="ovd-files-feedback" role="status">{listing.skippedEntries === undefined ? listing.warning : copy.skippedEntries(listing.skippedEntries)}</div>}
     <div className={`ovd-files-content${selected ? ' has-selection' : ''}`}>
       <div className="ovd-files-browser">
@@ -276,9 +296,20 @@ export function FilesView({ draft, onAttach }: { draft?: Draft; onAttach(file: {
       }}>
         <header><div>{selected.isDirectory ? <Folder size={16} aria-hidden="true"/> : <File size={16} aria-hidden="true"/>}<strong title={selected.name}>{selected.name}</strong></div><button ref={closePreviewButton} type="button" className="ovd-files-icon" title={copy.closePreview} aria-label={copy.closePreview} onClick={closePreview}><X size={14}/></button></header>
         <div className="ovd-files-preview-body"><dl className="ovd-files-metadata"><div><dt>{copy.type}</dt><dd>{fileType(selected, locale)}</dd></div>{!selected.isDirectory && <div><dt>{copy.size}</dt><dd>{sizeLabel(selected.size, locale)}</dd></div>}<div><dt>{copy.modified}</dt><dd>{dateLabel(selected.modifiedAt, locale)}</dd></div><div className="ovd-files-metadata-path"><dt>{copy.path}</dt><dd title={selected.path}>{selected.path}</dd></div></dl>
-          {selected.isDirectory ? <button type="button" className="ovd-files-primary" onClick={() => navigate(selected.path)}><FolderOpen size={14}/>{copy.open}</button> : <div className="ovd-files-file-actions">{canOpenDocument(selected) && <button type="button" className="ovd-files-primary" disabled={actionBusy} onClick={() => void openDocument(selected)}><FolderOpen size={14}/>{copy.openDocument}</button>}<button type="button" className={canOpenDocument(selected) ? undefined : 'ovd-files-primary'} disabled={actionBusy} onClick={() => void reference(selected)}><Link2 size={14}/>{copy.reference}</button>{draft && <button type="button" disabled={actionBusy} title={draft.subject || copy.untitled} onClick={() => void attach(selected)}><Paperclip size={14}/>{copy.attach}</button>}</div>}
+          {selected.isDirectory ? <button type="button" className="ovd-files-primary" onClick={() => navigate(selected.path)}><FolderOpen size={14}/>{copy.open}</button> : <div className="ovd-files-file-actions">{canOpenDocument(selected) && <button type="button" className="ovd-files-primary" disabled={actionBusy} onClick={() => void openDocument(selected)}><FolderOpen size={14}/>{copy.openDocument}</button>}<button type="button" className={canOpenDocument(selected) ? undefined : 'ovd-files-primary'} disabled={actionBusy} onClick={() => void reference(selected)}><Link2 size={14}/>{copy.reference}</button>{drafts.length > 0 && <div className="ovd-files-attach">
+            <select aria-label={copy.target} disabled={actionBusy} title={draft && draftLabel(draft)} value={draft?.id ?? ''}
+              onChange={event => { setChosenDraftId(event.target.value); setNotice(''); }}>
+              {!draft && <option value="" disabled>{copy.target}</option>}
+              {drafts.map(item => <option key={item.id} value={item.id}>{draftLabel(item)}</option>)}
+            </select>
+            <button type="button" disabled={!draft || actionBusy} onClick={() => void attach(selected)}><Paperclip size={14}/>{copy.attach}</button>
+          </div>}</div>}
           {previewError && <div className="ovd-files-feedback error" role="alert">{previewError}</div>}
-          {notice && <p className="ovd-files-notice" role="status"><Check size={13} aria-hidden="true"/>{copy[notice]}</p>}
+          {notice && <p className="ovd-files-notice" role="status"><Check size={13} aria-hidden="true"/>{copy[notice]}
+            {notice === 'attached' && attached && <><span>{attached.label}</span>
+              {drafts.some(item => item.id === attached.id) && <button type="button" onClick={() => onOpenDraft(attached.id)}>{copy.openDraft}</button>}
+            </>}
+          </p>}
           {!selected.isDirectory && (!canOpenDocument(selected) || preview?.readable) && <section className="ovd-files-text-preview" aria-label={copy.filePreview}><div className="ovd-files-preview-label"><strong>{copy.preview}</strong>{preview?.readable && <small>{preview.complete ? copy.complete : copy.excerpt}</small>}</div>{previewText && <pre tabIndex={0}>{previewText}</pre>}{preview?.readable && preview.textLength === 0 && <p>{copy.emptyFile}</p>}{preview?.readable === false && <p>{preview.reasonCode ? copy[preview.reasonCode] : preview.reason || copy.unavailable}</p>}{previewLoading && <p role="status">{copy.loadingPreview}</p>}{preview?.hasMore && <button type="button" disabled={previewLoading} onClick={() => void readMore()}>{copy.readMore}</button>}</section>}
         </div>
       </aside>}

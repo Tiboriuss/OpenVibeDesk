@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { pageRef } from '../page-reference';
+import { ChevronLeft, ChevronRight, Link2 } from 'lucide-react';
 import { AnnotationMode, getDocument, PDFWorker, TextLayer, VerbosityLevel } from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist/types/src/display/api';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -7,8 +8,8 @@ import { useUiLocale } from '../../../src/locale';
 import './pdf.css';
 
 const strings = {
-  en: { page: 'Page', previous: 'Previous page', next: 'Next page', invalid: 'This PDF page could not be displayed.', loading: 'Opening PDF…', empty: 'Open a PDF from a document or a chat source.' },
-  de: { page: 'Seite', previous: 'Vorherige Seite', next: 'Nächste Seite', invalid: 'Diese PDF-Seite konnte nicht angezeigt werden.', loading: 'PDF wird geöffnet …', empty: 'Öffne ein PDF aus einem Dokument oder einer Chatquelle.' }
+  en: { attach: 'Add this page to chat', failed: 'Could not add this page to chat.', page: 'Page', previous: 'Previous page', next: 'Next page', invalid: 'This PDF page could not be displayed.', loading: 'Opening PDF…', empty: 'Open a PDF from a document or a chat source.' },
+  de: { attach: 'Diese Seite im Chat verwenden', failed: 'Die Seite konnte nicht angehängt werden.', page: 'Seite', previous: 'Vorherige Seite', next: 'Nächste Seite', invalid: 'Diese PDF-Seite konnte nicht angezeigt werden.', loading: 'PDF wird geöffnet …', empty: 'Öffne ein PDF aus einem Dokument oder einer Chatquelle.' }
 };
 
 class LocalPdfAssets {
@@ -16,7 +17,7 @@ class LocalPdfAssets {
     return (await import('./assets')).binaryAsset(kind, filename);
   }
 }
-type OpenDocument = { worker: PDFWorker; port: Worker; task: PDFDocumentLoadingTask; doc?: PDFDocumentProxy; title: string; page: number };
+type OpenDocument = { documentId: string; worker: PDFWorker; port: Worker; task: PDFDocumentLoadingTask; doc?: PDFDocumentProxy; title: string; page: number };
 
 export function PdfModuleView() {
   const locale = useUiLocale(), labels = strings[locale];
@@ -24,9 +25,20 @@ export function PdfModuleView() {
   currentLabels.current = labels;
   const holder = useRef<HTMLDivElement>(null);
   const controls = useRef<(page: number) => void>(() => {});
-  const [view, setView] = useState({ title: '', page: 0, count: 0 });
+  const [view, setView] = useState({ documentId: '', title: '', page: 0, count: 0 });
   const [pageInput, setPageInput] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
+
+  const [attaching, setAttaching] = useState(false);
+  const [attachFailure, setAttachFailure] = useState('');
+  async function attachPage() {
+    const reference = pageRef(view.documentId, view.page);
+    setAttaching(true);
+    setAttachFailure('');
+    try { await window.workspace.referenceModuleResource(reference.moduleId, reference); }
+    catch { setAttachFailure(reference.id); }
+    finally { setAttaching(false); }
+  }
 
   useEffect(() => {
     let current: OpenDocument | undefined, generation = 0, renderSequence = 0, disposed = false;
@@ -80,7 +92,7 @@ export function PdfModuleView() {
         area.replaceChildren(sheet);
         if (source.page !== pageNumber) area.scrollTop = 0;
         source.page = pageNumber;
-        setView({ title: source.title, page: pageNumber, count: doc.numPages });
+        setView({ documentId: source.documentId, title: source.title, page: pageNumber, count: doc.numPages });
         setPageInput(String(pageNumber));
         setBusy(false);
         setError('');
@@ -105,8 +117,9 @@ export function PdfModuleView() {
       renderSequence++;
       closeDocument();
       holder.current?.replaceChildren();
-      setView({ title: '', page: 0, count: 0 });
+      setView({ documentId: '', title: '', page: 0, count: 0 });
       setError('');
+      setAttachFailure('');
       setBusy(true);
       try {
         const data = await window.workspace.pdfViewDocument(reference);
@@ -118,7 +131,7 @@ export function PdfModuleView() {
           // PDF.js imports its packaged JS fallbacks for JPEG 2000 and JBIG2 from this directory.
           wasmUrl: new URL('../node_modules/pdfjs-dist/wasm/', document.baseURI).href,
           disableFontFace: true, useSystemFonts: true, useWasm: false, maxImageSize: 24_000_000, canvasMaxAreaInBytes: 32 * 1024 * 1024, verbosity: VerbosityLevel.ERRORS });
-        const source = { worker, port, task, title: data.title, page: 0 } as OpenDocument;
+        const source = { documentId: data.documentId, worker, port, task, title: data.title, page: 0 } as OpenDocument;
         current = source;
         const renderFirstPage = async () => {
           source.doc = await task.promise;
@@ -167,7 +180,9 @@ export function PdfModuleView() {
         <span>/ {view.count}</span>
       </form>
       <button type="button" aria-label={labels.next} title={labels.next} disabled={busy || view.page >= view.count} onClick={() => controls.current(view.page + 1)}><ChevronRight size={17} /></button>
+      <button type="button" aria-label={labels.attach} title={labels.attach} disabled={busy || attaching || !!error || pageInput !== String(view.page)} onClick={() => void attachPage()}><Link2 size={17} /></button>
     </div>}
+    {attachFailure && attachFailure === pageRef(view.documentId, view.page).id && <div className="pdf-notice" role="alert">{labels.failed}</div>}
     {error ? <div className="pdf-notice" role="alert">{error}</div> : !view.count && <div className="pdf-notice" role="status">{busy ? labels.loading : labels.empty}</div>}
     <div className="pdf-pages" ref={holder} aria-busy={busy} />
   </main>;

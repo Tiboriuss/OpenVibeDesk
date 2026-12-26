@@ -24,9 +24,12 @@ const sentCopy = z.object({
   filedAt: timestamp.optional(), error: text.optional(), appendAttempted: z.boolean().optional(), uid: count.optional(), uidValidity: text.optional()
 });
 export const workspaceDraftSchema = z.object({
-  id, replyTo: text.optional(), accountId: text.optional(), to: text, cc: text.optional(), bcc: text.optional(),
+  id, mode: z.enum(['reply', 'reply_all', 'forward']).optional(), replyTo: text.optional(), accountId: text.optional(), to: text, cc: text.optional(), bcc: text.optional(),
   subject: text, body: text, inReplyTo: text.optional(), references: z.array(text).optional(),
-  attachments: z.array(attachment.extend({ path: text })), updatedAt: timestamp,
+  attachments: z.array(attachment.extend({
+    path: text,
+    forwarded: z.object({ emailId: id, part: id, sha256: z.string().regex(/^[a-f0-9]{64}$/) }).optional()
+  })), updatedAt: timestamp,
   deliveryStatus: z.enum(['draft', 'sending', 'sent', 'uncertain']).optional(), deliveryError: text.optional(),
   rejectedRecipients: z.array(text).optional(), sentCopy: sentCopy.optional()
 }).refine(value => {

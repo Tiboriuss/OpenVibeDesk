@@ -2,9 +2,11 @@
 
 [Documentation](README.md) · [Settings design](settings-design.md) · [Architecture](architecture.md)
 
-The **OVD-Bar** is OVD's compact floating launcher for the Assistant, modules and Settings. It replaces the former sidebar/Dock presentation. Module navigation and attention signals still use the existing generic Host contracts.
+The **OVD-Bar** opens the Assistant, module windows and Settings.
 
 Choose **… → Settings** to open workspace settings. When an app update is waiting, the **…** button shows a dot and **Settings** opens the **Updates** category.
+
+A module dot pulses briefly and then stays visible. With reduced motion it stays still. Open **…** to see notices from hidden entries. Mail clears a notice after you see that account’s refreshed inbox. Opening its settings leaves the notice in place. Other modules [choose when to clear notices](../CONTRIBUTING.md#module-attention-indicators).
 
 ## Adjust the bar
 

@@ -16,8 +16,7 @@ import { nativeText } from './native-locale';
 import { openStartupWorkspace } from './workspace-startup';
 import { WorkspaceCheckpoints } from './workspace-checkpoints';
 import { chatComposerWriteSchema, composerSessionId, type ChatComposerContent, type ChatComposerSnapshot, type ChatComposerWriteResult, type StoredChatComposer } from '../shared/chat-composer';
-import { storedChatComposer, withComposer, sameComposerContent } from './chat-composer';
-import { chatSessionListRequestSchema } from '../shared/sessions';
+import { inheritedSelections, retainForkSource, storedChatComposer, withComposer, sameComposerContent } from './chat-composer';
 import { listChatSessions, WorkspaceViewProjector, type WorkspaceView } from './workspace-view';
 import { settingsPatchSchema, normalizeSettings, coreSettingsCategoryIds, type SettingsPreparation } from '../shared/settings';
 import { AppUpdates } from './app-updates';
@@ -26,7 +25,10 @@ import { appUpdateText } from '../shared/app-update-copy';
 import { diagnosticsSettingsSchema } from '../shared/diagnostics';
 import { initializeDiagnostics, setDiagnosticsEnabled, getDiagnosticsStatus, exportDiagnostics, clearDiagnostics, beginAgentDiagnostics } from './diagnostics';
 import { initializeCredentialStore } from './credential-store';
-import { normalizeSessions, createSession, selectSession, renameSession, forkSession, updateSessionMessages, snapshotSessionReference } from '../shared/sessions';
+import {
+  chatSessionListRequestSchema, normalizeSessions, createSession, selectSession, renameSession,
+  forkSession, updateSessionMessages, snapshotSessionReference, referenceHistory
+} from '../shared/sessions';
 import { defaultAiConfig, normalizeAiConfig, parseAiInput, chatOptionsSchema, getKey, setKey, deleteKey, listModels, makeMessages } from './ai';
 import { initializeChatGptAuth, chatGptAuth } from './chatgpt-auth';
 import { runAgent } from './agent';
@@ -43,7 +45,7 @@ import { getExternalChatUrl } from '../shared/chat-links';
 import { getTimeContext, resolveTimeRange, resolveTimeDifference } from '../shared/time';
 import { evaluateCalculation } from '../shared/calculation';
 import { getNavigationEntries, mergeNavigationOrder, migrateNavigationOrder, navigationIdSchema, orderNavigationEntries } from '../shared/navigation';
-import { MAX_MODULE_REFERENCES, moduleReferenceInputSchema, moduleReferenceSchema, moduleReferenceSummarySchema, type ModuleReference, type ModuleReferenceInput, type ModuleReferenceSummary, type ModuleResultTarget } from '../shared/references';
+import { MAX_MODULE_REFERENCES, moduleReferenceInputSchema, moduleReferenceSchema, moduleReferenceSummary, type ModuleReference, type ModuleReferenceInput, type ModuleReferenceSummary, type ModuleResultTarget } from '../shared/references';
 import { characterEnd, readChatHistory } from './chat-history';
 import { ModuleDocuments } from './module-documents';
 import { ModuleHost } from './module-host';
@@ -55,7 +57,7 @@ import { moduleRepositoryInputSchema, repositoryInstallInputSchema } from '../sh
 import { z } from 'zod';
 import { attentionAcknowledgementSchema } from '../shared/module-attention';
 import { streamCompletion } from './stream';
-import type { AiConfig, ChatMessage, ChatSession, EmailReference, EmailReferenceSummary, FileListing, Mail, SelectedFile, WindowKind, WorkspaceState, AgentRunLimit, ReformulateChatOptions } from '../shared/model';
+import type { AiConfig, AiSettings, ChatMessage, ChatSession, EmailReference, EmailReferenceSummary, Mail, SelectedFile, WindowKind, WorkspaceState, AgentRunLimit, ReformulateChatOptions } from '../shared/model';
 import type { MailModule } from '../modules/ovd-mail/backend';
 import type { FilesModule } from '../modules/ovd-files/backend';
 import type { McpModule } from '../modules/ovd-mcp/backend';
@@ -189,9 +191,15 @@ function persistWorkspace(snapshot: () => WorkspaceState = () => currentState, p
   const write = () => saveState(snapshot(), publications);
   return acceptingChat ? acceptingChat.settled.then(write) : write();
 }
-function forkedMessage(sessionId: string): ChatMessage | undefined {
-  const source = storedChatComposer(currentState, sessionId)?.forkSource;
-  return source && currentState.sessions.find(session => session.id === source.sessionId)?.messages.find(message => message.id === source.messageId && message.role === 'user');
+function forkedSelection(sessionId: string, selection: string | ModuleReferenceInput) {
+  const composer = storedChatComposer(currentState, sessionId);
+  const source = composer?.forkSource;
+  if (!source || !composer) return;
+  const message = currentState.sessions.find(session => session.id === source.sessionId)?.messages.find(item => item.id === source.messageId && item.role === 'user');
+  if (!message) return;
+  const retained = inheritedSelections(composer);
+  const inherited = typeof selection === 'string' ? retained.emailId === selection : retained.references.some(item => sameModuleReference(item, selection));
+  return { message, inherited };
 }
 function getChatComposer(rawId: unknown): ChatComposerSnapshot {
   const sessionId = composerSessionId.parse(rawId);
@@ -225,8 +233,9 @@ function setChatComposer(raw: unknown): ChatComposerWriteResult {
     if (live) mailSource = mailModule!.externalMail(live).source;
   }
   const receipt = legacyReceipt ?? previous?.legacyReceipt;
+  const forkSource = retainForkSource(previous, content);
   const stored: StoredChatComposer = { sessionId, revision: snapshot.revision + 1, content, ...(receipt ? { legacyReceipt: receipt } : {}),
-    ...(mailSource ? { mailSource } : {}), ...(previous?.forkSource ? { forkSource: previous.forkSource } : {}) };
+    ...(mailSource ? { mailSource } : {}), ...(forkSource ? { forkSource } : {}) };
   // A composer keystroke does not alter a window projection or any Mail draft.
   currentState = withComposer(currentState, stored);
   checkpoints.changed();
@@ -260,14 +269,11 @@ function boundedEmailReference(mail: Pick<Mail, 'id' | 'from' | 'to' | 'subject'
     ...(mail.accountName ? { accountName: mail.accountName.slice(0, 200) } : {}), ...(mail.accountId ? { accountId: mail.accountId } : {}), ...(mail.fromAddresses ? { fromAddresses: mail.fromAddresses.slice(0, 20).map(value => value.slice(0, 320)) } : {}), ...(mail.replyToAddresses ? { replyToAddresses: mail.replyToAddresses.slice(0, 20).map(value => value.slice(0, 320)) } : {}), ...(mail.messageId ? { messageId: mail.messageId.slice(0, 500) } : {}), ...(mail.references ? { references: mail.references.slice(-20).map(value => value.slice(0, 500)) } : {}), truncated: truncated || mail.bodyText.length > 12000 };
 }
 function savedEmailReference(id: string, sessionId = currentState.activeSessionId): EmailReference | undefined {
-  const fork = forkedMessage(sessionId)?.emailReference;
-  if (fork?.id === id) return fork;
-  const sessions = [...currentState.sessions.filter(item => item.id === sessionId), ...currentState.sessions.filter(item => item.id !== sessionId)];
-  for (const session of sessions) {
-    const reference = [...session.messages].reverse().find(message => message.emailReference?.id === id)?.emailReference;
-    if (reference) return boundedEmailReference(reference, reference.truncated);
+  const fork = forkedSelection(sessionId, id);
+  if (fork?.message.emailReference?.id === id) return fork.inherited ? fork.message.emailReference : undefined;
+  for (const { emailReference } of referenceHistory(currentState.sessions, sessionId)) {
+    if (emailReference?.id === id) return boundedEmailReference(emailReference, emailReference.truncated);
   }
-  return undefined;
 }
 function validateEmailReferenceId(id: unknown): string {
   if (typeof id !== 'string' || !id || id.length > 128) throw new Error(chatText().mailReferenceInvalid);
@@ -283,8 +289,9 @@ function emailReferenceSummary(rawId: unknown): EmailReferenceSummary {
 /** Capture the selected mail as bounded context for this message. */
 async function snapshotEmailReference(rawId: unknown, sessionId: string, signal: AbortSignal): Promise<EmailReference> {
   const id = validateEmailReferenceId(rawId);
-  const fork = forkedMessage(sessionId)?.emailReference;
-  if (fork?.id === id) return boundedEmailReference(fork, fork.truncated);
+  const selection = forkedSelection(sessionId, id);
+  const fork = selection?.inherited && selection.message.emailReference;
+  if (fork && fork.id === id) return boundedEmailReference(fork, fork.truncated);
   const composer = storedChatComposer(currentState, sessionId);
   const source = composer?.content.emailSummary?.id === id ? composer.mailSource : undefined;
   const live = moduleHost?.isReady('ovd-mail') ? await mailModule?.snapshotLiveReference(id, signal, source) : undefined;
@@ -296,33 +303,35 @@ async function snapshotEmailReference(rawId: unknown, sessionId: string, signal:
   throw new Error(chatText().mailReferenceUnloaded);
 }
 function savedModuleReference(input: ModuleReferenceInput, sessionId = currentState.activeSessionId): ModuleReference | undefined {
-  const candidates = [
-    ...(forkedMessage(sessionId)?.references ?? []),
-    ...currentState.sessions.filter(item => item.id === sessionId).flatMap(item => [...item.messages].reverse().flatMap(message => message.references ?? [])),
-    ...currentState.sessions.filter(item => item.id !== sessionId).flatMap(item => [...item.messages].reverse().flatMap(message => message.references ?? []))
-  ];
-  for (const candidate of candidates) {
-    const result = moduleReferenceSchema.safeParse(candidate);
-    if (result.success && sameModuleReference(input, result.data)) return result.data;
+  function fromMessage(message?: ChatMessage) {
+    for (const candidate of message?.references ?? []) {
+      if (!candidate || !sameModuleReference(input, candidate)) continue;
+      const result = moduleReferenceSchema.safeParse(candidate);
+      if (result.success) return result.data;
+    }
   }
-  return undefined;
+  const selection = forkedSelection(sessionId, input);
+  const fork = fromMessage(selection?.message);
+  // A deliberately re-selected source must resolve live or fail visibly.
+  if (fork) return selection?.inherited ? fork : undefined;
+  for (const message of referenceHistory(currentState.sessions, sessionId)) {
+    const saved = fromMessage(message);
+    if (saved) return saved;
+  }
 }
-function referenceSummary(reference: ModuleReference): ModuleReferenceSummary {
-  const { moduleId, type, id, title, description, mediaType, size, icon, usage } = reference;
-  return moduleReferenceSummarySchema.parse({ moduleId, type, id, title, description, mediaType, size, icon, usage });
-}
-async function moduleReferenceSummary(raw: unknown, context: OperationContext): Promise<ModuleReferenceSummary> {
+async function resolveModuleReferenceSummary(raw: unknown, context: OperationContext): Promise<ModuleReferenceSummary> {
   const input = moduleReferenceInputSchema.parse(raw);
   try { return await moduleReferences.summary(input, context); }
   catch (error) {
     context.signal.throwIfAborted();
     const saved = savedModuleReference(input, context.sessionId);
-    if (saved && saved.usage !== 'instructions') return referenceSummary(saved);
+    if (saved && saved.usage !== 'instructions') return moduleReferenceSummary(saved);
     throw error;
   }
 }
 async function snapshotModuleReference(input: ModuleReferenceInput, sessionId: string, signal: AbortSignal): Promise<ModuleReference> {
-  const fork = forkedMessage(sessionId)?.references?.find(item => sameModuleReference(item, input));
+  const selection = forkedSelection(sessionId, input);
+  const fork = selection?.inherited && selection.message.references?.find(item => sameModuleReference(item, input));
   // Context references may retain their historical snapshot when editing a
   // request. Instructions must still resolve through an available approved module.
   if (fork && fork.usage !== 'instructions') return moduleReferenceSchema.parse(fork);
@@ -639,36 +648,75 @@ function uiOperationContext(event: Electron.IpcMainInvokeEvent): OperationContex
 function operationOwner(context: OperationContext): BrowserWindow | undefined {
   return context.owner && !context.owner.isDestroyed() ? context.owner : panels.get('chat') ?? panels.get('mail') ?? dock ?? undefined;
 }
-async function readAiSettings(context: OperationContext) {
-
-    const config = currentState.ai ?? defaultAiConfig;
-    return { provider: config.provider ?? 'openai-compatible', protocol: config.protocol ?? 'chat-completions', authMode: config.authMode ?? 'bearer', apiVersion: config.apiVersion ?? '', baseUrl: config.baseUrl, smartModel: config.smartModel, simpleModel: config.simpleModel, smartThinking: config.smartThinking, simpleThinking: config.simpleThinking, workspaceTools: config.workspaceTools !== false, confirmationMode: config.confirmationMode === 'never' ? 'never' as const : 'ask' as const, hasApiKey: !!(await getKey(config)), configured: !!currentState.ai, ...(config.provider === 'chatgpt' ? { chatGpt: await chatGptAuth().status() } : {}) };
+async function readAiSettings(): Promise<AiSettings> {
+  const config = currentState.ai ?? defaultAiConfig;
+  return {
+    provider: config.provider ?? 'openai-compatible',
+    protocol: config.protocol ?? 'chat-completions',
+    authMode: config.authMode ?? 'bearer',
+    apiVersion: config.apiVersion ?? '',
+    baseUrl: config.baseUrl,
+    smartModel: config.smartModel,
+    simpleModel: config.simpleModel,
+    smartThinking: config.smartThinking,
+    simpleThinking: config.simpleThinking,
+    workspaceTools: config.workspaceTools !== false,
+    confirmationMode: config.confirmationMode === 'never' ? 'never' : 'ask',
+    hasApiKey: !!(await getKey(config)),
+    configured: !!currentState.ai,
+    ...(config.provider === 'chatgpt' ? { chatGpt: await chatGptAuth().status() } : {})
+  };
 }
 function chatEventPublications(event: ModuleEvent): ModuleEventPublication[] {
   const recipients = moduleHost?.captureEventRecipients(event.type) ?? [];
   return recipients.length ? [{ event, recipients }] : [];
 }
 
-async function saveAiSettings(input: unknown, context: OperationContext) {
-
-    let values: ReturnType<typeof parseAiInput>;
-    try { values = parseAiInput(input); } catch (error) { if (error instanceof Error && error.message.startsWith('Bitte ')) throw error; throw new Error('Bitte gültige KI-Einstellungen eingeben.'); }
-    if (values.apiKey && values.authMode !== 'none') await setKey(values, values.apiKey);
-    const ai = { provider: values.provider, protocol: values.protocol, authMode: values.authMode, apiVersion: values.apiVersion, baseUrl: values.baseUrl, smartModel: values.smartModel, simpleModel: values.simpleModel, smartThinking: values.smartThinking, simpleThinking: values.simpleThinking, workspaceTools: values.workspaceTools ?? true, confirmationMode: values.confirmationMode ?? currentState.ai?.confirmationMode ?? 'ask', historyStart: currentState.ai?.historyStart ?? currentState.chat.length };
-    await persistWorkspace(() => ({ ...currentState, ai, provider: values.smartModel }));
-    commit({ ...currentState, ai, provider: values.smartModel });
-    if (ai.workspaceTools === false && activeOperationRunner) activeStream?.controller.abort();
-    moduleHost?.notifyEventsChanged();
+async function saveAiSettings(input: unknown) {
+  let values: ReturnType<typeof parseAiInput>;
+  try {
+    values = parseAiInput(input);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Bitte ')) throw error;
+    throw new Error('Bitte gültige KI-Einstellungen eingeben.');
+  }
+  if (values.apiKey && values.authMode !== 'none') await setKey(values, values.apiKey);
+  const ai: AiConfig = {
+    provider: values.provider,
+    protocol: values.protocol,
+    authMode: values.authMode,
+    apiVersion: values.apiVersion,
+    baseUrl: values.baseUrl,
+    smartModel: values.smartModel,
+    simpleModel: values.simpleModel,
+    smartThinking: values.smartThinking,
+    simpleThinking: values.simpleThinking,
+    workspaceTools: values.workspaceTools ?? true,
+    confirmationMode: values.confirmationMode ?? currentState.ai?.confirmationMode ?? 'ask',
+    historyStart: currentState.ai?.historyStart ?? currentState.chat.length
+  };
+  await persistWorkspace(() => ({ ...currentState, ai, provider: values.smartModel }));
+  commit({ ...currentState, ai, provider: values.smartModel });
+  if (ai.workspaceTools === false && activeOperationRunner) activeStream?.controller.abort();
+  moduleHost?.notifyEventsChanged();
+}
+async function selectedFiles(paths: string[], context: OperationContext): Promise<SelectedFile[]> {
+  const files = await Promise.all(paths.map(async requested => {
+    const selected = await fs.realpath(requested);
+    const stat = await fs.stat(selected);
+    if (!stat.isFile()) throw new Error(uiLocale() === 'de' ? 'Bitte eine Datei auswählen.' : 'Choose a file.');
+    return { path: selected, name: path.basename(selected), size: stat.size };
+  }));
+  context.signal.throwIfAborted();
+  for (const file of files) selectedLocalFiles.add(file.path);
+  return files;
 }
 async function chooseLocalFile(context: OperationContext) {
-
-    const owner = operationOwner(context);
-    if (!owner) throw new Error('Kein Dateifenster verfügbar.');
-    const result = await dialog.showOpenDialog(owner, { properties: ['openFile'] });
-    context.signal.throwIfAborted();
-    if (result.canceled || !result.filePaths[0]) return null;
-    const selected = await fs.realpath(result.filePaths[0]); const stat = await fs.stat(selected); selectedLocalFiles.add(selected);
-    return { path: selected, name: path.basename(selected), size: stat.size } satisfies SelectedFile;
+  const owner = operationOwner(context);
+  if (!owner) throw new Error('Kein Dateifenster verfügbar.');
+  const result = await dialog.showOpenDialog(owner, { properties: ['openFile'] });
+  if (result.canceled || !result.filePaths[0]) return null;
+  return (await selectedFiles([result.filePaths[0]], context))[0];
 }
 function queueSettingsWrite<T>(operation: () => Promise<T>): Promise<T> {
   const result = settingsWrites.then(operation);
@@ -842,17 +890,25 @@ function forkWorkspaceChat(id: string, replacementText?: string, fromAgent = fal
   commit(withComposer(next, {
     sessionId: fork.sessionId, revision: 1, forkSource: { sessionId: state.activeSessionId, messageId: result.sourceMessageId },
     content: { text: fork.text, ...(email ? { emailSummary: { id: email.id, subject: email.subject, from: email.from, ...(email.accountName ? { accountName: email.accountName } : {}) } } : {}),
-      ...(fork.sessionRefId ? { sessionRefId: fork.sessionRefId } : {}), ...(fork.references?.length ? { references: fork.references.map(referenceSummary) } : {}) }
+      ...(fork.sessionRefId ? { sessionRefId: fork.sessionRefId } : {}), ...(fork.references?.length ? { references: fork.references.map(moduleReferenceSummary) } : {}) }
   }));
   publishChatComposer(fork.sessionId);
   return fork;
 }
-async function referenceWorkspaceChat(id: string) {
-  const target = currentState.activeSessionId;
+async function referenceWorkspaceChat(id: string, context: CapabilityContext) {
+  const target = referenceDraftSession(context);
   snapshotSessionReference(currentState, id, target, undefined, uiLocale());
-  await openPanel('chat');
-  changeSelectedContext(target, content => ({ ...content, sessionRefId: id }));
-  return { sessionId: id, selectedAsContext: true };
+  if (context.origin === 'ui') await openPanel('chat');
+  if (getChatComposer(target).content.sessionRefId !== id) {
+    await context.beforeDispatch?.();
+    await context.validateOperation?.();
+    context.signal.throwIfAborted();
+    changeSelectedContext(target, content => ({ ...content, sessionRefId: id }));
+  }
+  try { await checkpoints.flush(); }
+  catch { throw new Error(checkpoints.status().error ?? chatText().composerSaveFailed); }
+  if (getChatComposer(target).content.sessionRefId !== id) throw new Error(chatText().composerChanged);
+  return { sessionId: id, targetSessionId: target, selectedAsContext: true };
 }
 async function prepareSettings(request: SettingsPreparation) {
   await dispatchAction({ type: 'open_window', kind: 'settings' });
@@ -870,9 +926,6 @@ async function confirmCapability(context: OperationContext, message: string, det
   context.signal.throwIfAborted();
   if (result.response === 1) await context.validateOperation?.();
   return result.response === 1;
-}
-function asToolMail(reference: EmailReference): Mail {
-  return { ...reference, folder: 'Inbox', threadId: reference.id, read: true, bodyLoaded: true, externalFolder: '__reference__' };
 }
 function registerWorkspaceCapabilities(): void {
   workspaceCapabilities.register('workspace.save_status', () => {
@@ -959,7 +1012,7 @@ function registerWorkspaceCapabilities(): void {
     const { sessionId } = await attachModuleReference(reference, context);
     return { selected: true, sessionId, reference, sent: false };
   }, { deferDispatch: true });
-  workspaceCapabilities.register('chats.reference', ({ sessionId }) => referenceWorkspaceChat(sessionId));
+  workspaceCapabilities.register('chats.reference', ({ sessionId }, context) => referenceWorkspaceChat(sessionId, context), { deferDispatch: true });
   workspaceCapabilities.register('chats.fork', ({ messageId, replacementText }) => { const result = forkWorkspaceChat(messageId, replacementText, true); return { sessionId: result.sessionId, created: true }; });
   workspaceCapabilities.register('chats.reformulate', async ({ messageId, sessionId, tier }, context) => {
     const source = reformulationSource(currentState, messageId, sessionId, uiLocale());
@@ -1115,7 +1168,7 @@ function registerWorkspaceCapabilities(): void {
   workspaceCapabilities.register('modules.acknowledge_attention', ({ moduleId, ids }) => moduleHost!.acknowledgeAttention(moduleId, ids));
   workspaceCapabilities.register('settings.speech_get', () => speech!.service.getSettings());
   workspaceCapabilities.register('settings.speech_save', args => prepareSettings({ category: 'ai', kind: 'speech', values: args }));
-  workspaceCapabilities.register('settings.ai_get', (_args, context) => readAiSettings(context));
+  workspaceCapabilities.register('settings.ai_get', readAiSettings);
   workspaceCapabilities.register('settings.ai_save', args => prepareSettings({ category: 'ai', kind: 'ai', values: args }));
   workspaceCapabilities.register('settings.ai_models', () => { const config = currentState.ai ?? defaultAiConfig; return getKey(config).then(key => listModels(config, key)).catch(localizeModelListError); });
   workspaceCapabilities.register('settings.ai_clear_key', async (_args, context) => { if (!await confirmCapability(context, native().clearKey, native().clearKeyDetail)) return { cancelled: true }; await deleteKey(currentState.ai ?? defaultAiConfig); return { removed: true }; });
@@ -1460,8 +1513,17 @@ function requireMailModule(): MailModule {
 async function initializeMailModule(): Promise<void> {
   if (mailModule) { mailModule.startPolling(); return; }
   const { createMailModule } = await import('../modules/ovd-mail/backend');
-  const module = createMailModule({ getState: () => currentState, getLocale: uiLocale, commit, saveState: snapshot => persistWorkspace(() => ({ ...currentState, drafts: snapshot.drafts })), panels, openPanel, dispatchAction, prepareSettings, confirmCapability, operationOwner, uiOperationContext, verifyPanel: (event, kinds) => { requireMailModule(); verifyPanel(event, kinds); }, verifySender: event => { requireMailModule(); verifySender(event); }, boundedEmailReference, savedEmailReference, snapshotEmailReference, emailReferenceSummary, selectedLocalFiles, isKnownLocalFile: selected => filesModule?.knowsPath(selected) ?? false,
-    publishAttention: notice => moduleHost?.publishAttention('ovd-mail', notice), clearAttention: key => moduleHost?.clearAttention('ovd-mail', key) });
+  const module = createMailModule({
+    getState: () => currentState, getLocale: uiLocale, commit,
+    saveState: snapshot => persistWorkspace(() => ({ ...currentState, drafts: snapshot.drafts })),
+    panels, openPanel, dispatchAction, prepareSettings, confirmCapability, operationOwner, uiOperationContext,
+    verifyPanel: (event, kinds) => { requireMailModule(); verifyPanel(event, kinds); },
+    verifySender: event => { requireMailModule(); verifySender(event); },
+    boundedEmailReference, savedEmailReference, emailReferenceSummary, selectedLocalFiles,
+    isKnownLocalFile: selected => filesModule?.knowsPath(selected) ?? false,
+    publishAttention: notice => moduleHost?.publishAttention('ovd-mail', notice),
+    clearAttention: key => moduleHost?.clearAttention('ovd-mail', key)
+  });
   await module.initialize();
   module.registerCapabilities(workspaceCapabilities);
   module.registerIpc();
@@ -1647,7 +1709,7 @@ async function initializeModules(): Promise<void> {
     activateBuiltin: async id => { if (id === 'ovd-mail') await initializeMailModule(); if (id === 'ovd-files') await initializeFilesModule(); if (id === 'ovd-mcp') await initializeMcpModule(); if (id === 'ovd-pdf') await initializePdfModule(); },
     beforeDisable: async id => {
       if (id === 'ovd-mail') await mailModule?.flushDrafts();
-      if (id === 'ovd-mail' && mailModule?.getSendingCount()) throw new Error('Bitte warte, bis der laufende Mailversand oder die Gesendet-Ablage abgeschlossen ist.');
+      if (id === 'ovd-mail' && mailModule?.hasActiveOperation()) throw new Error(native().mailBusy);
       if (id === 'ovd-mail' && mailModule?.getSettingsStatus() !== undefined && mailModule.getSettingsStatus() !== 'clean') throw new Error('Bitte Mail-Einstellungen zuerst speichern oder zurücksetzen.');
       if (id === 'ovd-mcp' && mcpSettingsStatus !== 'clean') throw new Error('Bitte die MCP-Einstellungen zuerst speichern oder zurücksetzen.');
     },
@@ -1675,6 +1737,11 @@ async function initializeModules(): Promise<void> {
   const coreReads = new Set(['documents.resolve', 'workspace.save_status', 'context.get', 'time.now', 'time.resolve_range', 'time.difference', 'math.calculate', 'windows.list', 'bar.get', 'chats.list', 'chats.read', 'chats.read_draft', 'settings.get', 'updates.status', 'updates.check', 'diagnostics.status', 'navigation.get', 'modules.list', 'modules.events_status', 'modules.attention', 'modules.repositories_list', 'modules.repository_catalog', 'settings.agent_get', 'settings.speech_get', 'settings.ai_get', 'settings.ai_models', 'operations.get_run', 'operations.read_result', 'operations.reconcile']);
   moduleHost.registerOperationAdapter('ovd-assistant', { prepare(action, args, context) {
     if (coreReads.has(action)) return { args, effect: 'read' };
+    if (action === 'chats.reference') {
+      const draft = getChatComposer(referenceDraftSession(context));
+      // Changing this draft's text commutes with attaching a chat. Replacing the selected chat does not.
+      return { args, effect: 'write', resource: { id: `composer-chat:${draft.sessionId}`, version: draft.content.sessionRefId ?? 'none' } };
+    }
     if (action === 'chats.attach_reference') {
       const input = moduleReferenceInputSchema.parse(args);
       const draft = getChatComposer(referenceDraftSession(context));
@@ -1869,19 +1936,23 @@ if (hasInstanceLock) app.whenReady().then(async () => {
     if (!settings || settings.isDestroyed() || event.sender !== settings.webContents || event.senderFrame !== event.sender.mainFrame) return;
     if (status === 'clean' || status === 'dirty' || status === 'busy') aiSettingsStatus = status;
   });
+  ipcMain.handle('ai:settings:open', event => {
+    verifyPanel(event, ['chat']);
+    return openSettingsCategory('ai', undefined, currentState.ai?.smartModel || currentState.ai?.simpleModel ? 'ai.models' : 'ai.connection');
+  });
   ipcMain.handle('agent:settings:open', event => { verifyPanel(event, ['chat']); return openSettingsCategory('agent'); });
   ipcMain.handle('agent:settings:get', event => { verifyPanel(event, ['settings']); return normalizeAgentSettings(currentState.agentSettings); });
   ipcMain.handle('agent:settings:save', async (event, input: unknown) => { verifyPanel(event, ['settings']); const agentSettings = agentSettingsSchema.parse(input); await persistWorkspace(() => ({ ...currentState, agentSettings })); commit({ ...currentState, agentSettings }); });
   ipcMain.on('agent:settings:status', (event, status: unknown) => { const settings = panels.get('settings'); if (settings && !settings.isDestroyed() && event.sender === settings.webContents && event.senderFrame === event.sender.mainFrame && ['clean', 'dirty', 'busy'].includes(String(status))) agentSettingsStatus = status as 'clean' | 'dirty' | 'busy'; });
   ipcMain.on('mcp:settings:status', (event, status: unknown) => { const settings = panels.get('settings'); if (settings && !settings.isDestroyed() && event.sender === settings.webContents && event.senderFrame === event.sender.mainFrame && ['clean', 'dirty', 'busy'].includes(String(status))) mcpSettingsStatus = status as 'clean' | 'dirty' | 'busy'; });
-  ipcMain.handle('ai:settings:get', (event) => { verifyPanel(event, ['settings']); return readAiSettings(uiOperationContext(event)); });
+  ipcMain.handle('ai:settings:get', (event) => { verifyPanel(event, ['settings']); return readAiSettings(); });
   ipcMain.handle('ai:chatgpt:status', event => { verifyPanel(event, ['settings', 'chat']); return chatGptAuth().status(); });
   ipcMain.handle('ai:chatgpt:login', (event, input: unknown) => { verifyPanel(event, ['settings']); return chatGptAuth().startLogin(z.object({ profileId: z.string().uuid().optional(), newProfile: z.boolean().optional(), consent: z.boolean().optional() }).strict().optional().parse(input)); });
   ipcMain.handle('ai:chatgpt:cancel', event => { verifyPanel(event, ['settings']); return chatGptAuth().cancelLogin(); });
   ipcMain.handle('ai:chatgpt:logout', event => { verifyPanel(event, ['settings']); if (activeStream?.provider === 'chatgpt') activeStream.controller.abort(); return chatGptAuth().logout(); });
   ipcMain.handle('ai:chatgpt:select', (event, input: unknown) => { verifyPanel(event, ['settings']); if (activeStream?.provider === 'chatgpt') activeStream.controller.abort(); return chatGptAuth().selectProfile(z.string().uuid().parse(input)); });
   ipcMain.handle('ai:chatgpt:usage', async event => { verifyPanel(event, ['settings', 'chat']); await shell.openExternal('https://chatgpt.com/settings/usage'); });
-  ipcMain.handle('ai:settings:save', (event, input: unknown) => { verifyPanel(event, ['settings']); return saveAiSettings(input, uiOperationContext(event)); });
+  ipcMain.handle('ai:settings:save', (event, input: unknown) => { verifyPanel(event, ['settings']); return saveAiSettings(input); });
   ipcMain.handle('ai:models:list', async event => { verifyPanel(event, ['settings']); const config = currentState.ai ?? defaultAiConfig; return listModels(config, await getKey(config)).catch(localizeModelListError); });
   ipcMain.handle('ai:key:clear', async event => { verifyPanel(event, ['settings']); await deleteKey(currentState.ai ?? defaultAiConfig); });
   ipcMain.handle('chat:sessions:list', (event, input: unknown) => {
@@ -1919,7 +1990,7 @@ if (hasInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('chat:session:select', (event, id: unknown) => { verifySender(event); if (typeof id !== 'string') throw new Error('Ungültiger Chat.'); selectWorkspaceChat(id); });
   ipcMain.handle('chat:session:rename', (event, id: unknown, title: unknown) => { verifySender(event); if (typeof id !== 'string' || typeof title !== 'string') throw new Error('Ungültiger Titel.'); renameWorkspaceChat(id, title); });
   ipcMain.handle('chat:session:fork', (event, id: unknown, replacementText: unknown) => { verifySender(event); if (typeof id !== 'string' || (replacementText !== undefined && typeof replacementText !== 'string')) throw new Error('Ungültige Nachricht.'); return forkWorkspaceChat(id, replacementText); });
-  ipcMain.handle('chat:session:reference', async (event, id: unknown) => { verifySender(event); if (typeof id !== 'string') throw new Error('Ungültiger Chat.'); return referenceWorkspaceChat(id); });
+  ipcMain.handle('chat:session:reference', async (event, id: unknown) => { verifySender(event); if (typeof id !== 'string') throw new Error('Ungültiger Chat.'); return referenceWorkspaceChat(id, uiOperationContext(event)); });
   ipcMain.handle('chat:open-external-link', async (event, input: unknown) => {
     verifyPanel(event, ['chat']);
     const url = getExternalChatUrl(input);
@@ -1934,15 +2005,24 @@ if (hasInstanceLock) app.whenReady().then(async () => {
     if (request.sessionId !== currentState.activeSessionId) throw new Error(chatText().resultMissing);
     return workspaceCapabilities.invoke('chats.open_result', request, uiOperationContext(event));
   });
-  ipcMain.handle('chat:module-reference', (event, input: unknown) => { verifyPanel(event, ['chat']); return moduleReferenceSummary(input, { ...uiOperationContext(event), sessionId: currentState.activeSessionId }); });
+  ipcMain.handle('chat:module-reference', (event, input: unknown) => { verifyPanel(event, ['chat']); return resolveModuleReferenceSummary(input, { ...uiOperationContext(event), sessionId: currentState.activeSessionId }); });
   ipcMain.handle('chat:send', (event, text: unknown, emailRef: unknown, options: unknown) => { verifyPanel(event, ['chat']); return sendChat(text, emailRef, options); });
   ipcMain.handle('chat:reformulate', (event, messageId: unknown, options: unknown) => { verifyPanel(event, ['chat']); return reformulateChat(messageId, options); });
   ipcMain.handle('chat:run', (event, messageId: unknown, sessionId: unknown) => { verifyPanel(event, ['chat']); return getChatRun(messageId, sessionId); });
   ipcMain.handle('chat:continue', async (event, messageId: unknown, options: unknown) => { verifyPanel(event, ['chat']); await continueChat(messageId, options); });
   ipcMain.handle('chat:action:reconcile', (event, actionId: unknown) => { verifyPanel(event, ['chat']); if (chatBusy) throw new Error(chatText().busy); return reconcileChatAction(actionId); });
   ipcMain.handle('chat:cancel', event => { verifySender(event); activeStream?.controller.abort(); });
-  ipcMain.handle('files:list', async (event, requested?: string): Promise<FileListing> => { verifySender(event); if (requested !== undefined && typeof requested !== 'string') throw new Error('Ungültiger Dateipfad.'); const result = await requireFilesModule().list({ path: requested, limit: 100 }, uiOperationContext(event)); return { path: result.path, entries: result.entries }; });
   ipcMain.handle('files:choose', (event) => { verifySender(event); return chooseLocalFile(uiOperationContext(event)); });
+  ipcMain.handle('files:drop', async (event, raw: unknown) => {
+    verifyPanel(event, ['draft']);
+    const context = uiOperationContext(event);
+    const input = z.union([
+      z.object({ paths: z.array(z.string().max(4096).refine(file => path.isAbsolute(file))).min(1).max(20) }).strict(),
+      z.object({ reference: moduleReferenceInputSchema }).strict()
+    ]).parse(raw);
+    const paths = 'paths' in input ? input.paths : [await requireFilesModule().pathForReference(input.reference, context)];
+    return selectedFiles(paths, context);
+  });
   registerWorkspaceCapabilities();
   await initializeModules();
   await openDock();
@@ -1975,7 +2055,7 @@ app.on('before-quit', event => {
   if (readyToQuit || !currentState) return;
   event.preventDefault();
   if (quitting) return;
-  if (mailModule?.getSendingCount()) { dialog.showErrorBox(native().mailBusy, native().waitForMail); return; }
+  if (mailModule?.hasActiveOperation()) { dialog.showErrorBox(native().mailBusy, native().waitForMail); return; }
   if (moduleRepositories?.list().busy) { dialog.showErrorBox(native().modulesBusy, native().waitForModules); return; }
   if (!confirmSettingsClose()) return;
   allowSettingsUnload = hasDirtyHostSettings();

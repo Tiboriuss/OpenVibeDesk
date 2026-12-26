@@ -39,6 +39,7 @@ function serverCriteria(filter: MailFilter, range?: { start: string; end: string
   const result: SearchObject = {};
   for (const key of ['text', 'from', 'to', 'subject'] as const) if (filter[key]) result[key] = filter[key];
   if (typeof filter.read === 'boolean') result.seen = filter.read;
+  if (typeof filter.flagged === 'boolean') result.flagged = filter.flagged;
   if (range) {
     // IMAP SINCE/BEFORE compare calendar dates without their times or offsets.
     // A deliberately wider UTC date window cannot exclude an exact boundary hit.

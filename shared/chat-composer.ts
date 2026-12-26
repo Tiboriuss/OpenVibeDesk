@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_MODULE_REFERENCES, moduleReferenceKey, moduleReferenceSummarySchema } from './references';
+import { MAX_MODULE_REFERENCES, moduleReferenceKey, moduleReferenceSummarySchema, moduleReferenceInputsSchema } from './references';
 import { mailSourceLocatorSchema } from './mail-source';
 
 export const MAX_COMPOSER_TEXT = 1_000_000;
@@ -23,7 +23,11 @@ export interface ChatComposerSnapshot { sessionId: string; revision: number; con
 /** Only the host attaches verified source identity. Never accept it via composer IPC. */
 export const storedChatComposerSchema = z.object({
   sessionId: composerSessionId, revision, content, legacyReceipt, mailSource: mailSourceLocatorSchema.optional(),
-  forkSource: z.object({ sessionId: composerSessionId, messageId: z.string().min(1).max(128) }).strict().optional()
+  forkSource: z.object({
+    sessionId: composerSessionId, messageId: z.string().min(1).max(128),
+    // Older drafts inherit the selections that were still present when saved.
+    retained: z.object({ references: moduleReferenceInputsSchema, emailId: z.string().min(1).max(128).optional() }).strict().optional()
+  }).strict().optional()
 }).strict();
 export type StoredChatComposer = z.infer<typeof storedChatComposerSchema>;
 export const chatComposerWriteSchema = z.object({

@@ -2,21 +2,13 @@
 
 [Documentation index](README.md) · [Architecture](architecture.md) · [Mail design](mail-design.md) · [Settings design](settings-design.md) · [Module contract](../CONTRIBUTING.md#building-modules)
 
-**Reviewed on 1 December 2026 against v0.1.16.** The original baseline is `e52f3a1`, 28 October 2026.
+**Release baseline · v0.1.17** · [What shipped](../CHANGELOG.md) · [Next priorities](#next-priorities) · [Delivery order](#delivery-order) · [Work packages](#work-packages) · [Release gates](#milestones-and-release-gates) · [Validation](#practical-validation-and-measurements)
 
-Make the existing workspace dependable for daily use: an action has the same meaning in the interface and Assistant, acknowledged data survives restart, large workloads remain bounded, and failures have a visible recovery path. Build on the required Assistant and the optional Mail, Files, PDF and MCP modules.
+The goal is a dependable everyday workspace. People should be able to start a task in a window, continue in Chat and return to the same item. Both paths must agree on what was saved, what happened and what remains open.
 
-**Shipped.** R01–R05 cover action recovery, bounded context and content reads, measured memory use, acknowledged saves and startup recovery. [v0.1.11](../CHANGELOG.md#v0111--19-november-2026) includes the English/German host, daily module views and shared Settings controls. [v0.1.12](../CHANGELOG.md#v0112--23-november-2026) adds GitHub release notifications and installer links.
+**Current example.** A workshop employee can flag a quote, check the price on a PDF page, forward it for review and archive the email without losing the citation. [R11](#r11-everyday-mail-actions) covers online filing, [R14](#r14-composition-and-attachment-recovery) covers draft recovery and [R10](#r10-complete-the-existing-module-contract) covers handoff between modules.
 
-**v0.1.13.** R16 records the provider-stream recovery change. R06a covers embedded documents and access to AI connection settings. R07a adds MCP connection feedback and records the transport assessment. [Changelog](../CHANGELOG.md#v0113--26-november-2026)
-
-**v0.1.14.** R07b binds MCP tool approvals to reviewed definitions. R06b covers Mail image consent, external links, Chat dictation and additional host window boundaries. The Assistant pin and field-by-field Mail settings review are recorded under R16 and R18.
-
-**v0.1.15 · 1 December 2026.** Mail and Chat can page through older online results and reopen the same message. The [R13 acceptance record](#r13-mail-search-lists-and-conversations) covers cursor validity, scroll position and keyboard focus. The desktop conventions now have one [host and module guide](desktop-interaction.md). The released interaction changes and remaining keyboard and assistive-technology work are recorded under [R18](#r18-settings-and-accessibility-consistency).
-
-**v0.1.16.** The bundled [PDF reader](pdf.md) uses [host API 5 document handoff](../CONTRIBUTING.md#document-handoff) to read Files and Mail sources and reopen cited pages. The [OVD-Bar](ovd-bar.md) groups clipped entries and Settings under **…** and identifies activity from modules without a launcher.
-
-[Starting point](#verified-starting-point) · [Delivery order](#delivery-order) · [Work packages](#work-packages) · [Milestones](#milestones-and-release-gates) · [Validation](#practical-validation-and-measurements) · [Decisions](#architecture-decisions-to-make-before-larger-changes)
+**Evidence.** Isolated macOS Electron checks used synthetic accounts, a local test provider and simulated mail transport. The checks covered reference ownership and snapshots, delivery status, history search during streaming, attachment destinations, Settings search and MCP renames. Live provider and installed app checks remain open. The [starting point](#verified-starting-point) records the original baseline at `e52f3a1` on 28 October 2026. See [architecture decisions](#architecture-decisions-to-make-before-larger-changes) for unresolved choices.
 
 ## Scope and working rules
 
@@ -56,8 +48,8 @@ These are source observations at the original baseline, with selected later prog
 | --- | --- | --- |
 | Assistant execution | Streaming, stop, configurable limits, lazy tools, frozen offers and explicit outcomes. | Operation recovery and safe regeneration were gaps at baseline, now implemented under R01. Whole-request budgeting and source continuation are implemented and practically verified under R02/R03. |
 | Chat and references | CommonMark/GFM, sessions, branches, persisted snapshots, paged chat/file reads, compact session pages and generic drag identities. | Richer reference inspection, explicitly expanded-history scale and consistent visible save recovery outside the existing acknowledged paths. |
-| Mail reading | Real accounts, folders, search/query/count, read status, attachments, isolated HTML/text reader and per-message image control. | R03 adds long-message reading; R04 bounds aggregate preview/CID retention and releases inactive payloads. Everyday mutations remain open. |
-| Drafts and sending | Local save status/recovery, complete bounded draft reads/list pages, per-account signatures, SMTP outcome handling, prepared MIME, separate Sent filing/reconciliation and draft/outbox/history classification. | Managed attachment recovery, reply-all/forward and richer composition. |
+| Mail reading | Real accounts, folders, search/query/count, read status, attachments, isolated HTML/text reader and per-message image control. | R03 adds long-message reading; R04 bounds aggregate preview/CID retention and releases inactive payloads. R11 covers online filing and batch actions. |
+| Drafts and sending | Local save status/recovery, complete bounded draft reads/list pages, per-account signatures, SMTP outcome handling, prepared MIME, separate Sent filing/reconciliation and draft/outbox/history classification. | R14 adds reply-all and managed forward copies. Issue recovery can replace an attachment in place. Richer composition remains open. |
 | Mail synchronization | UID/UIDVALIDITY checks, bounded server queries and session memory. | Persistent cache, incremental sync, offline reads and explicit conflict handling. |
 | Files | OS-accessible paths, browse/sort/filter, paged UTF-8 reads, chat references and draft attachment handoff. | R04 bounds temporary identities and displayed pages. Large-folder enumeration cost, missing/changed source UX and a small set of everyday file actions remain. |
 | MCP | Stdio/Streamable HTTP, saved credentials, explicit tool approvals, lazy virtual sources and bounded activity. | OAuth is now implemented under R19; current protocol compatibility, broader status/recovery and bounded resource/prompt integration remain open. |
@@ -94,11 +86,11 @@ Sizes express relative scope, not dates: **S** is a contained change; **M** cros
 | R21a | Early P1 | M | R05 for the saved preference | Shared host language preference, initial UI coverage and optional module catalogs implemented |
 | R08 | P1 | L | R04 measurements, R05 | Incremental storage and migrations |
 | R09 | P1 | M | R05; R08 for migrated storage | Backup, restore and retention |
-| R10 | P1 for remaining module workflows | L | R05b for the composer, R01 for operation recovery | Reference selection, continuation checks, host API ranges, guarded closure and process restart implemented. Live rescan and the full reference-to-reopen workflow remain open. |
-| R11 | P1 | L | R01, R03, R05 | Everyday mail actions |
+| R10 | P1 for remaining module workflows | L | R05b for the composer, R01 for operation recovery | Reference selection, result links, guarded closure, restart and document handoff shipped. Finish the paged Notes workflow and controlled module rescan. |
+| R11 | Online actions available in v0.1.17 | L | R01, R03, R05 | Validate provider differences for stars, native moves and batch recovery. |
 | R12 | P1 | L | R04, R08, R09; R11 before queued mutations | Mail cache and synchronization |
 | R13 | Online paging implemented, P1/P2 for remaining search and conversations | M | R12 for offline search | Finish filter coverage, then offline search and conversations |
-| R14 | P1/P2 | L | R03, R05; R08/R09 for managed files | Composition and attachment recovery |
+| R14 | Reply-all and forwarding available in v0.1.17 | L | R03, R05, R08, R09 | Finish recipient editing and draft recovery. |
 | R15 | P1 | M | R06; provider registration | Mail account authentication |
 | R16 | P1 | M | R01, R02, R05 | Chat, references and desktop interaction |
 | R17 | P1 navigation/scale, P2 operations/previews | L | R04; R01/R05 before mutations | Files usability and scale |
@@ -107,11 +99,13 @@ Sizes express relative scope, not dates: **S** is a contained change; **M** cros
 | R21b | P1 | L | R21a, alongside R10–R19 | German and English coverage of daily workflows across host and bundled modules |
 | R20 | P1 for published macOS and Windows targets, P2 for Linux | L | Relevant gates below | Reproducible development, installer and profile upgrade checks |
 
-**Priority review, 26 November 2026.** R06a and the R07a transport assessment shipped in v0.1.13. R07b is implemented on the existing client. R06b now covers direct host and agent settings calls, title-bar controls, an Apple Silicon upgrade check, Mail reader images and links, and microphone access during Chat dictation. The remaining IPC families and packaged Electron fuse checks still gate M1. R07c remains the next MCP package.
+### Next priorities
 
-R13 online paging uses the server and is independent of the offline Mail cache. R10 lets company modules use the same resource identity when attaching a reference from their own window or through Chat. [Mail paging](#r13-mail-search-lists-and-conversations) · [Reference preparation](#r10-complete-the-existing-module-contract)
+1. **Verify online filing with representative accounts.** Exercise special-use folders, native MOVE, unsupported servers and a read-only mailbox. Keep the synthetic [R11 evidence](#r11-everyday-mail-actions) separate from live provider checks.
+2. **Finish draft recovery.** [R14](#r14-composition-and-attachment-recovery) now supports in-place replacement. Next, cover recovery of discarded drafts and explicit storage limits for managed copies. Keep approved outgoing MIME independent of later edits.
+3. **Prepare offline reading.** Include move records and managed attachments in R08 and R09 storage and backup work. Start [R12](#r12-mail-cache-and-synchronization) with bounded read-only access and visible freshness. Keep queued changes separate. [Copying a Chat table](#r16-chat-and-desktop-interaction) remains an independent small improvement.
 
-**Priority decision, 1 December 2026.** R13 online paging is implemented in v0.1.15. R10 now covers reference selection, validation of the original instructions before continuing a task, and host API compatibility. The Notes editor now participates in the generic close lifecycle. Settings and Chat can also restart a stopped process while retaining its open editors. The remaining R10 acceptance covers the full reference-to-reopen workflow and controlled rescan. Apply the R18 interaction rules to each affected view. The next accessibility check spans one real task in VoiceOver on macOS and Narrator on Windows, from finding a resource to referencing it in Chat and returning to the list. Record the platform and actual result separately. The remaining M1 host-boundary work retains its existing priority.
+**Release readiness.** The remaining [R06b](#r06-verify-host-and-untrusted-content-boundaries) IPC and packaged-app checks still gate M1. R07c is the next MCP task. Keep R10 focused on the remaining Notes and rescan work. Apply [R18](#r18-settings-and-accessibility-consistency) as each view changes. Check one complete resource → Chat → return workflow in VoiceOver on macOS and Narrator on Windows and record each platform separately.
 
 ## Work packages
 
@@ -293,6 +287,8 @@ Add usage summaries and separate retention controls for expendable mail cache, c
 
 Continue defining input/output validation, bounded continuation, stable resource identity, error/outcome codes and cancellation across module workflows. R01b now supplies optional operation preparation/reconciliation hooks. A bounded process-module reference resolver and request-scoped instruction references are also implemented through explicit manifest contributions; a type declaration without a snapshot function still does not imply that content resolution works. Host API 3 adds on-demand close checks for editable HTML views and settings. An explicit process restart restores module availability in place.
 
+**Document handoff · v0.1.16.** [Host API 5](../CONTRIBUTING.md#document-handoff) routes an identified document from a source to a compatible reader. Files and Mail supply source identities. PDF verifies the document version and owns its page targets. The same saved answer can reopen the page after restart while the original source is available. [Source availability](pdf.md#availability-of-a-source)
+
 **Reference and compatibility work in v0.1.15**
 
 - **Result navigation · implemented in v0.1.15.** Host API 4 adds an opt-in view for a module reference type. A click and `chats.open_result` resolve the same answer-bound target. Isolated macOS Electron runs reopened identically titled records after a process restart, rejected a stale IMAP identity and a deleted note, and preserved unsent input. Inspecting the snapshot of an *attached* source is a separate R16 item. [Module authoring](../CONTRIBUTING.md#clickable-chat-results)
@@ -306,19 +302,21 @@ Continue defining input/output validation, bounded continuation, stable resource
 
 Keep code-fingerprint approval, per-module data ownership, frozen tool offers and lazy discovery. Return useful invalid-manifest and compatibility diagnostics. The host distinguishes stopped processes from invalid packages. Controlled rescan of manually installed packages remains open. Split large built-in adapters along actual domain services as they change; avoid a wholesale rewrite. Maintain a small UI-action-to-capability matrix in the contribution guide.
 
-**Acceptance:** extend the existing [Notes example](../examples/notes-module/README.md), without adding another example module, to exercise reference → Chat → paged read → reopen, unsaved settings, cancellation, crash and disable. Restarting a crashed module restores availability without replaying its previous call. Changed code requires approval; saved snapshots remain readable when the module is absent. The required Assistant remains available.
+**Remaining acceptance.** Use the [Notes example](../examples/notes-module/README.md) to attach a note, read beyond the first page in Chat and reopen the same note from the saved answer after restart. Rescan manually installed packages while an editor and Settings have unsaved changes. Check cancellation, disable and a changed package. Preserve pending edits, require approval for changed code and keep the Assistant and historical snapshots usable when the module is unavailable.
 
 **Implementation seam:** [module types](../shared/modules.ts), [host](../electron/module-host.ts), [runtime](../electron/module-runtime.ts), [reference registry](../electron/module-references.ts), [view bridge](../src/ModuleViewHost.tsx).
 
 ### R11 Everyday mail actions
 
-**Outcome:** the current Mail module supports routine organization through the same UI and Assistant actions.
+**Available in v0.1.17.** Mail and Chat share the [same actions](architecture.md#mail-actions-and-saved-links). All changes require connectivity. Sent filing remains separate.
 
-Implement in small slices: flag/unflag, move, archive, move to Trash and restore. Add account-level special-folder mapping with server metadata first and explicit fallback selection. Use UID-based operations and negotiate server support; never use a broad EXPUNGE as a casual fallback that could remove unrelated messages. Preserve destination identities and report partial batch outcomes. Add multi-selection after single-message behavior is reliable; permanent deletion and folder editing follow with explicit scope and appropriate confirmation.
+- **R11a · Star and find.** Set or clear IMAP `\Flagged` independently of read status. The star shortcut runs a server query. [Query and count](../modules/ovd-mail/backend/mail-query-service.ts) accept starred and unstarred filters in combination with the existing scope, sender, dates and read status.
+- **R11b · Move and archive.** Mail resolves the destination per account. Ambiguous choices require a specific folder. The [IMAP service](../modules/ovd-mail/backend/mail-service.ts) requires native MOVE and UIDPLUS or active IMAP4rev2 equivalents. A one-to-one UID mapping with the expected destination UIDVALIDITY preserves saved Mail links and PDF pages. A lost acknowledgement blocks automatic retries. External moves cannot be inferred.
+- **R11c · Trash, restore and batches.** Select up to 20 exact messages. Each has its own outcome. Failed or cancelled rows stay selected, completed and uncertain rows leave the selection. Trash uses the current confirmation policy. Restore and Undo move perform a new verified move. Permanent deletion and folder editing are separate future decisions.
 
-Reconcile uncertain move/copy outcomes before offering a retry. An undo action is a compensating operation with its own result, not a promise that a remote change never occurred. Initially require connectivity for mutations; queueing comes only with R12's durable conflict model.
+**Practical evidence.** An isolated Electron profile, synthetic TLS IMAP server and scripted Assistant exercised a star on a read message, query and count after restart, and removing the star through Chat. The filtered row disappeared while the original link still opened the correct message. Three quotes shared the same subject. After an archive batch, Trash, restore and restart, the original Mail link and PDF citation opened quote 8 and its second page. A mixed batch skipped an old ID and moved the other message once. Cancelling Trash left the source in place. A damaged intermediate receipt, a missing UID mapping and a connection drop after a successful server move all prevented an incorrect link or blind retry. Narrow German and full-width English views were exercised with synthetic data.
 
-**Acceptance:** UI and “Archive these three messages” affect exactly the same synthetic IDs. A partial failure keeps per-item state, refuses broad retry and retains working references. Read status, Sent filing and permission modes do not regress. Protocol basis: [IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html) and [special-use mailboxes](https://www.rfc-editor.org/rfc/rfc6154.html).
+**Remaining verification.** Check actual providers and both packaged platforms before declaring M3 ready. [IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html) · [Special-use mailboxes](https://www.rfc-editor.org/rfc/rfc6154.html)
 
 ### R12 Mail cache and synchronization
 
@@ -348,9 +346,11 @@ After R12, add a local full-text index over cached content. Evaluate [SQLite FTS
 
 **Outcome:** common reply/forward tasks are easy, and a restored draft has a trustworthy attachment state.
 
-Add reply-all and forward with correct recipient selection, Reply-To handling, self-address exclusion, subject and reply headers. Improve To/CC/BCC editing with visible validation and keyboard-friendly recipient chips. Add file drop into compose using the same validated attachment path as Files and the native picker. Define local draft discard/recovery and paginated send-history navigation separately from deleting delivery evidence.
+**Available in v0.1.17.** [Draft sources and attachments](architecture.md#draft-sources-and-attachments) cover Reply-To, reply-all recipient selection, self-address exclusion, reply headers, forwarding with local attachment copies and text-only forwarding. The editor and Assistant share the same service. Forward copies are checked by size and content digest. Ordinary linked files are checked for presence and size. Missing or changed copies prevent sending. **Replace attachment** and Chat can swap the affected entry in a single draft update.
 
-Offer managed attachment copies for reliable local recovery, with storage limits, source/version metadata and lifecycle cleanup. Preserve existing external-path drafts; show changed/missing file status and a deliberate relink/replace action. Keep outgoing prepared MIME immutable and distinct from editable draft storage. Preserve the existing per-account sender names and plain-text signatures. A deliberately small rich-text composer with a plain-text alternative is a separate later slice; it must preserve formatting and safe pasted content across save/restart.
+**Practical evidence.** A synthetic Assistant created a reply-all draft without duplicate or self-addresses and forwarded a PDF. The local attachment survived restart and a later move of the original. The Mail reader also created a text-only forward. Separate local checks covered long originals, duplicate filenames, interrupted staging, missing and modified copies, and MIME preparation. A cancelled file picker and an oversized replacement left a missing attachment in place. The editor and Chat each replaced that same entry, leaving exactly one attachment. A PDF dragged from Files and two local files dropped together reached the same draft. A mixed file and directory drop left it unchanged. No live SMTP submission was made.
+
+**Remaining work.** Add keyboard-friendly To/Cc/Bcc editing and local draft discard and recovery. Include managed copies in backup, restore and storage limits. Preserve ordinary external-path drafts and the immutable outgoing MIME. Keep send-history navigation separate from deleting delivery evidence. Rich composition with a safe plain-text alternative can follow later.
 
 For partial recipient rejection, prepare a new reviewed draft for rejected recipients only; never repeat the accepted submission. Absence from Sent cannot prove that an uncertain SMTP submission was not accepted.
 
@@ -374,7 +374,7 @@ Use the system browser and authorization-code flow with PKCE, bind callback/stat
 
 **Outcome:** users can understand what the Assistant is doing and navigate its evidence without losing their place.
 
-**Chat review, 1 December 2026.** The development chat puts the next step for a recorded uncertain action at its reply. Mail and Notes result titles now open the identified record directly from a saved answer. The next small chat improvement is copying a single Markdown table for spreadsheet use. Passage-level search and quoting a selection follow those everyday workflows. [Feature comparison and acceptance checks](chat-feature-review.md)
+**Chat review through v0.1.17.** You can link another conversation from the composer and search chat history while a reply streams. Chat puts the next step for a recorded uncertain action at its reply. A saved answer can reopen the identified Mail message, Notes record or [PDF page](pdf.md). The next small Chat improvement is copying a single Markdown table for spreadsheet use. Passage-level search and quoting a selection follow. [Feature comparison and acceptance checks](chat-feature-review.md)
 
 **Implemented slices:** R04 adds compact session pages and earlier-history loading with scroll-anchor preservation. The OVD-Bar adds keyboard navigation, overflow, native menus, safe hover reveal, display-bound placement and matching Assistant controls. The reference inspection, cross-window focus and wider accessibility acceptance below remain open.
 
@@ -399,6 +399,8 @@ Add back/forward navigation, useful path completion, hidden-file control, keyboa
 **Implementation seam:** [Files service](../modules/ovd-files/backend/file-service.ts), [Files frontend](../modules/ovd-files/frontend/), [file contracts](../shared/files.ts).
 
 ### R18 Settings and accessibility consistency
+
+**Settings in v0.1.17.** Wide and narrow windows share the Assistant, App, Modules and System groups. Search finds named accounts, signatures, MCP servers and installed modules. Module management separates installed packages from the catalog. Keep unsaved field values intact when opening a result.
 
 **Desktop interaction review, 1 December 2026 · v0.1.15.** Follow the [shared interaction rules](desktop-interaction.md) when changing a built-in or repository module. The review found the following differences in the daily workflows.
 

@@ -34,8 +34,8 @@
 }
 
 @media (max-width: 430px) {
-  .imap-commandbar > button.imap-compose { width: 31px; padding: 6px; }
-  .imap-commandbar > button.imap-compose > span { display: none; }
+  .imap-mail:not(.imap-mail--setup) .imap-commandbar > button.imap-compose { width: 31px; padding: 6px; }
+  .imap-mail:not(.imap-mail--setup) .imap-commandbar > button.imap-compose > span { display: none; }
 }
 
 .large-text .imap-detail-body h2 { font-size: 23px; }
@@ -74,3 +74,58 @@
 }
 .imap-page-navigation button:hover:not([aria-disabled=true]) { background:var(--accent-soft); }
 .imap-page-navigation button[aria-disabled=true] { opacity:.45; cursor:default; }
+
+/* Actions stay beside the search field. The reader owns them on narrow screens. */
+.imap-selected-actions,.imap-batch { display:flex; flex:none; align-items:center; gap:2px; }
+.imap-selected-actions button,.imap-batch button,.imap-star,.imap-organize-feedback button {
+  display:grid; place-items:center; flex:none; width:28px; height:28px; padding:0;
+  background:transparent; color:#465876; border:0; border-radius:5px;
+}
+.imap-selected-actions button:hover:not(:disabled),.imap-batch button:hover:not(:disabled),
+.imap-star:hover,.imap-organize-feedback button:hover { background:var(--accent-soft); color:var(--accent-dark); }
+.imap-selected-actions button:disabled,.imap-batch button:disabled,.imap-star[aria-disabled=true] { opacity:.5; cursor:default; }
+.imap-selected-actions button:not(.imap-organize-button) + .imap-organize-button { margin-inline-start:4px; }
+.imap-selected-actions .imap-trash:hover:not(:disabled),.imap-batch .imap-trash:hover:not(:disabled) { background:#fff0f2; color:#962333; }
+.imap-message-footer { gap:6px; flex-wrap:wrap; }
+.imap-message-footer button { padding:6px 9px; }
+.imap-list-filters,.imap-batch { padding-inline:8px; gap:2px; }
+.imap-list-tabs { gap:10px; margin-right:auto; }
+.imap-batch { height:36px; border-bottom:1px solid var(--line); background:var(--accent-soft); }
+.imap-batch label { display:flex; align-items:center; gap:3px; height:28px; cursor:pointer; font-size:11px; font-weight:700; margin-right:auto; }
+.imap-batch input { margin:0; accent-color:var(--accent); }
+.imap-batch button { width:25px; height:25px; }
+.imap-batch button:hover:not(:disabled) { background:var(--ovd-white); }
+.imap-row { position:relative; }
+.imap-row .imap-star,.imap-row-check { position:absolute; top:24px; left:3px; width:24px; height:24px; }
+.imap-row-check { display:grid; place-items:center; color:var(--accent-dark); pointer-events:none; }
+.imap-star { color:#71809a; }
+.imap-star[aria-pressed=true] { color:#a96804; }
+.imap-organize-feedback {
+  display:flex; flex:none; align-items:start; gap:8px; padding:3px 8px 3px 12px;
+  max-height:22%; overflow:auto; background:var(--accent-soft); font-size:11px; line-height:1.5;
+}
+.imap-organize-feedback.is-error { background:#fff0f2; color:#94283b; }
+.imap-organize-feedback>div { flex:1; min-width:0; padding-block:5px; overflow-wrap:anywhere; }
+.imap-organize-feedback button { color:inherit; }
+.imap-reload-results { min-height:28px; padding:3px 8px; border:none; color:var(--accent-dark); font-size:11px; background:var(--accent-soft); }
+.imap-destination { width:min(340px,90%); padding:16px; border:1px solid var(--line); border-radius:9px; color:var(--ink); }
+.imap-destination::backdrop { background:#1523384d; }
+.imap-destination h3 { margin:0; font-size:15px; }
+.imap-destination p { margin:4px 0 12px; font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.imap-destination select,.imap-destination button { min-height:31px; border-radius:5px; border:1px solid var(--line); padding:5px 8px; background:white; font-size:12px; color:var(--ink); }
+.imap-destination select { width:100%; }
+.imap-destination form>div { display:flex; justify-content:flex-end; gap:6px; margin-top:14px; }
+.imap-destination button[type=submit] { color:var(--ovd-white); background:var(--accent); border-color:transparent; }
+.imap-destination button:disabled { opacity:.5; }
+.large-text .imap-organize-feedback,.large-text .imap-batch label,.large-text .imap-message-footer button { font-size:13px; }
+@media (max-width: 760px) {
+  .imap-selected-actions { gap:1px; }
+}
+@media (max-width: 670px) {
+  .imap-mail:not(.imap-mail--detail) .imap-selected-actions,
+  .imap-mail--detail .imap-refresh,.imap-mail--detail .imap-commandbar>button.imap-compose { display:none; }
+  .imap-mail--detail .imap-selected-actions { margin-left:auto; }
+}
+@media (max-width: 445px) {
+  .imap-mail--detail .imap-commandbar>button.imap-back>span { display:none; }
+}

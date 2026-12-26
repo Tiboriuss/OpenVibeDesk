@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Getting started](getting-started.md#connect-an-ai-provider) · [Architecture](architecture.md#llm-and-mcp-pipeline)
 
-Configure the Assistant under **Settings → AI & connection** (**Einstellungen → KI & Verbindung**). The **Chat** group contains the connection, models and workspace access, with its own **Save chat settings** button. The peer **Voice input** group saves independently. OVD keeps one active chat connection with two model slots: **Smart** and **Standard**. Each slot has its own Thinking setting. Provider selection configures the connection; modules and their tools remain part of the same OVD workspace.
+Configure the Assistant under **Settings → AI & connection** (**Einstellungen → KI & Verbindung**). The **Chat** group contains the connection, models and workspace access, with its own **Save chat settings** button. The separate **Voice input** page saves independently. OVD keeps one active chat connection with two model slots: **Smart** and **Standard**. Each slot has its own Thinking setting. Provider selection configures the connection; modules and their tools remain part of the same OVD workspace.
 
 This guide describes the current checkout. An older installed release may not yet contain these provider controls.
 
@@ -15,7 +15,7 @@ This guide describes the current checkout. An older installed release may not ye
 
 ## Speech input
 
-Chat and speech use separate configurations. **Voice input** under **AI & connection** supports Realtime transcription or a recorded-audio upload, depending on the speech service. It has its own endpoint, authentication and model, with no automatic reuse of chat keys or ChatGPT tokens. A service supporting chat completions does not necessarily support audio. See [Speech input](speech-input.md) for the implemented protocols and provider setup.
+Chat and speech use separate configurations. **Voice input** under **Settings** supports Realtime transcription or a recorded-audio upload, depending on the speech service. It has its own endpoint, authentication and model, with no automatic reuse of chat keys or ChatGPT tokens. A service supporting chat completions does not necessarily support audio. See [Speech input](speech-input.md) for the implemented protocols and provider setup.
 
 ## OpenAI API
 

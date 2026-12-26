@@ -70,7 +70,7 @@ export const capabilitySchemas = {
   'diagnostics.clear': z.object({}).strict(),
   'navigation.get': z.object({ offset: z.number().int().min(0).max(10000).optional(), limit: z.number().int().min(1).max(50).optional() }).strict(),
   'navigation.move': navigationMoveSchema,
-  'settings.open': z.object({ category: z.string().min(1).max(200).optional().describe('ai, agent, display, dock, diagnostics, updates, modules oder eine verfügbare Modul-Kategorie.'), search: z.string().max(200).optional(), sectionId: z.enum(['display.language', 'ai.speech']).optional().describe('Öffne diese Einstellung direkt, ohne Suchtext.') }).strict(),
+  'settings.open': z.object({ category: z.string().min(1).max(200).optional().describe('ai, agent, display, dock, diagnostics, updates, modules oder eine verfügbare Modul-Kategorie.'), search: z.string().max(200).optional(), sectionId: z.enum(['display.language', 'ai.connection', 'ai.models', 'ai.speech', 'modules.installed', 'modules.repositories']).optional().describe('Öffne diese Einstellung direkt, ohne Suchtext.') }).strict(),
   'modules.list': z.object({}).strict(),
   'modules.set_enabled': z.object({ moduleId: id, enabled: z.boolean() }).strict(),
   'modules.restart': z.object({ moduleId: id }).strict(),

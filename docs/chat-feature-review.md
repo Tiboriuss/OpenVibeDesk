@@ -1,18 +1,32 @@
 # What the OVD chat needs next
 
-Reviewed on 1 December 2026 against the development build. The reference task was a workshop employee finding a supplier invoice, opening the right message and pasting a comparison into a spreadsheet. Each step should work with the employee's chosen AI provider and installed modules.
+[Documentation index](README.md) · [Getting started](getting-started.md#resume-an-unsent-chat) · [Maturation plan](maturation-plan.md#r16-chat-and-desktop-interaction)
+
+A workshop employee wants to find a supplier invoice, open the exact message and paste a price comparison into a spreadsheet. The original review on 1 December 2026 used this workflow to prioritize Chat improvements. The feature summary below covers v0.1.17.
 
 ## What already works
 
-| Task | Observed in OVD | Remaining friction |
+| Task | Available in v0.1.17 | Remaining friction |
 | --- | --- | --- |
 | Read a structured answer | Headings, numbered and nested lists, checklist boxes, quotes, footnotes, tables and code blocks render from Markdown. Links can be followed by keyboard. | Checklist boxes represent what the answer said. If a box should change a real task, the responsible module needs to handle that change. |
 | Read a wide comparison | At a 450 px window width, a seven-column table scrolls horizontally with the arrow keys while the surrounding text fits the window. | A reader can copy a code block separately. Copying a table currently means copying the whole reply as Markdown or selecting cells by hand. |
 | Read a visual explanation | Remote Markdown images show a preview control and load on request. Code blocks preserve the supplied source. | The renderer has no dedicated chart, Mermaid diagram or mathematical typesetting support. A chart would need a reliable data source as well as a renderer. |
-| Find and use a result | A count returned a number. Searching for one invoice opened the Mail results, where selecting the hit showed its body. | The review found that the subject had no link to the message. The subsequent development change links identified Mail and Notes results. Inspecting a saved attachment chip remains a separate task. |
-| Follow up or find an earlier answer | The composer supports dictation and module references. Users can edit a request in a branch, reformulate an answer from saved evidence and search saved chats by title or message text. | Search opens the conversation. The reader still has to find the matching passage. There is no action to put a selected passage into a follow-up. |
+| Open a source | A saved reply can reopen a Mail message, a note from Notes 0.5.0 or a specific PDF page. The PDF reader offers **Add this page to chat**. | Links follow verified Mail moves in OVD. Moves in another client may break the link. |
+| Find an earlier answer | Search saved chats by title or message text. Keep browsing results while a reply streams. | Search opens the conversation. The reader still has to find the passage. |
+| Ask a follow-up | Dictate a question or attach references from modules. **Choose a chat as a reference** adds a saved chat to the current draft. | A reader still needs to copy and paste a selected passage manually. |
 
-These observations use isolated macOS Electron profiles with fictional messages and a simulated provider. The Markdown check exercised keyboard focus, scrolling and the values passed to the copy action. A separate recovery check gave a process module two recorded actions. Using the buttons in the chat invoked two status lookups. The host journal recorded one confirmed change and one confirmed absence of a change, with zero new executions. Spreadsheet paste and native screen-reader output remain separate acceptance checks. [Chat renderer](../src/ChatMarkdown.tsx) · [Chat controls](../src/ChatView.tsx) · [Session search](../electron/workspace-view.ts)
+The module identifies a [clickable result](../CONTRIBUTING.md#clickable-chat-results) and the host stores that identity with the reply. A filename or title alone cannot identify an invoice. See [opening a result](getting-started.md#open-a-result-from-chat) and [PDF source availability](pdf.md#availability-of-a-source).
+
+**Starting or revisiting a task**
+
+- **Set up AI** and **Set up model** take the user to the missing setting and preserve the question.
+- **Edit request in a new chat** creates an editable draft. Unchanged references keep their saved snapshots. To use the current version of a file, remove it and attach it again. Sending starts a new task.
+- **Rephrase reply** uses saved evidence. It never runs tools, even with **Without confirmations** enabled.
+- **Check status** asks the module what happened without repeating an action. If the result remains uncertain, Chat keeps that visible. **Continue task** resumes [eligible interrupted work](getting-started.md#continue-an-interrupted-task) using the saved plan.
+
+**Evidence from the original review**
+
+The review used isolated macOS Electron profiles with fictional messages and a simulated provider. The Markdown check exercised keyboard focus, scrolling and the values passed to the copy action. A separate recovery check gave a process module two recorded actions. Using the buttons in the chat invoked two status lookups. The host journal recorded one confirmed change and one confirmed absence of a change, with zero new executions. Spreadsheet paste and native screen-reader output remain separate acceptance checks. [Chat renderer](../src/ChatMarkdown.tsx) · [Chat controls](../src/ChatView.tsx) · [Session search](../electron/workspace-view.ts)
 
 ## What other assistants demonstrate
 
@@ -25,9 +39,9 @@ These observations use isolated macOS Electron profiles with fictional messages 
 
 ## Delivery order
 
-1. **Make interrupted work understandable.** OVD v0.1.15 puts **Check status** at the reply when an action has an unknown outcome. It queries the recorded action through the existing module status hook. If the module cannot establish the result, the UI must keep that uncertainty visible. **Continue task** belongs on eligible interrupted work. An ordinary text reply needs neither control.
-2. **Open the item behind an answer.** Available in OVD v0.1.15 for Mail and Notes 0.5.0. [Using result links](getting-started.md#open-a-result-from-chat) · [Module contract](../CONTRIBUTING.md#clickable-chat-results). The design applies to a supplier invoice and an external module such as Notes. Let a module identify which returned items can open in its own window. Persist the verified identity with the answer so a pointer or keyboard action opens the same record after restart. If the source disappears, keep the historical snapshot readable. Matching a title or trusting a URL invented by the model could open a different record. The reference-to-window path now covers both examples.
-3. **Copy one table into a spreadsheet.** Offer **Copy table** on each table by pointer and keyboard. Include headers and preserve cell boundaries, empty cells, punctuation and umlauts. Test pasting the second of two tables into a real spreadsheet. Each row and column should land in its own place, with no prose or Markdown separators. Keep **Copy answer** for the original Markdown. This small host-only change can proceed independently of module navigation.
-4. **Shorten follow-ups in long conversations.** First try one scenario with a long supplier thread. A search result should take the reader to the matching message. A selected passage could be quoted in the draft of a follow-up, which the reader can edit and send. Preserve the existing draft, source message and reading position. Both ideas are candidates for a later slice.
+These are proposals for future work.
+
+1. **Copy one table into a spreadsheet.** Offer **Copy table** on each table by pointer and keyboard. Include headers and preserve cell boundaries, empty cells, punctuation and umlauts. Test pasting the second of two tables into a real spreadsheet. Each row and column should land in its own place, with no prose or Markdown separators. Keep **Copy reply** for the original Markdown. This small host-only change can proceed independently of module navigation.
+2. **Shorten follow-ups in long conversations.** First try one scenario with a long supplier thread. A search result should take the reader to the matching message. A selected passage could be quoted in the draft of a follow-up, which the reader can edit and send. Preserve the existing draft, source message and reading position. Both ideas are candidates for a later slice.
 
 Interactive charts, sortable grids and a separate canvas have lower priority. A comparison that gets pasted into a price sheet and a result that opens the correct invoice each have a concrete everyday use. Revisit richer views when an actual workflow needs them. [R16 in the maturation plan](maturation-plan.md#r16-chat-and-desktop-interaction)

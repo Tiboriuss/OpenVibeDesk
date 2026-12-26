@@ -5,7 +5,7 @@ import type { CapabilityContext } from '../../../electron/workspace-capabilities
 import type { Draft, EmailReference, MailViewContext, WorkspaceState } from '../../../shared/model';
 import type { DraftSaveState } from '../../../shared/drafts';
 import type { ImapMessage, MailSendResult, SentCopyResult, SentCopyState } from '../../../shared/mail';
-import type { OperationBinding } from '../../../shared/operations';
+import type { OperationBinding, OperationIdentity, OperationReconciliation } from '../../../shared/operations';
 import type { MailAccountConfig } from './mail-service';
 import type { SmtpSettings } from './smtp-service';
 
@@ -15,10 +15,11 @@ interface Dependencies {
   account(id: unknown): MailAccountConfig;
   smtp(accountId: string): SmtpSettings | undefined;
   activeDraftId(id?: string): string;
-  resolveMailId(id: string | undefined, context: CapabilityContext): string;
+  resolveMailId(id: string | undefined, context: CapabilityContext): Promise<string>;
   reference(id: string, context: CapabilityContext): EmailReference;
   live(id: string): { accountId: string; folder: string; message: ImapMessage } | undefined;
   ensureMail?(id: string, context: CapabilityContext): Promise<unknown>;
+  reconcileOrganization(args: unknown, operation: OperationIdentity, context: CapabilityContext): Promise<OperationReconciliation>;
   ensureRecentSource(id: string, context: CapabilityContext): Promise<void>;
   cursorScope(cursor: string, context: CapabilityContext): { accountId?: string; allAccounts?: boolean };
   activeView(): MailViewContext | null;
@@ -91,30 +92,45 @@ export function createMailOperationAdapter(deps: Dependencies): ModuleOperationA
             : { draft, account: account ? accountVersion(account) : null, targetAccount: targetAccount ? accountVersion(targetAccount) : null, file };
         return { args, effect, resource: { id: `draft:${id}:${identity}${copy}`, version: digest(version) } };
       }
+      if (action === 'mail.organize') {
+        // IDs already bind account, connection, folder, UIDVALIDITY and UID.
+        // Keep the original batch frozen across partial success and reconciliation.
+        return { args, effect, resource: { id: 'mail-organize:' + digest(args.emailIds), version: digest(args) } };
+      }
       if (mailTargets.has(action)) {
-        const id = deps.resolveMailId(typeof args.emailId === 'string' ? args.emailId : undefined, context);
+        const id = await deps.resolveMailId(typeof args.emailId === 'string' ? args.emailId : undefined, context);
         args.emailId = id;
         // Rehydrate the exact saved locator before freezing the resource binding.
         if (!deps.live(id)) await deps.ensureMail?.(id, context);
         return { args, effect, resource: mailResource(id, context, action !== 'mail.read') };
       }
       if (action === 'mail.previews') {
-        const ids = [...new Set((args.emailIds as string[]).map(id => deps.resolveMailId(id, context)))];
+        const ids = [...new Set(await Promise.all((args.emailIds as string[]).map(id => deps.resolveMailId(id, context))))];
         args.emailIds = ids;
         for (const id of ids) if (!deps.live(id)) await deps.ensureMail?.(id, context);
         const resources = ids.map(id => mailResource(id, context, true));
         return { args, effect, resource: { id: `mail-previews:${digest(resources.map(item => item.id))}`, version: digest(resources) } };
       }
       if (action === 'drafts.create') {
-        const usesSource = !!args.sourceEmailId || !!args.recipientFromSource || args.mode === 'reply';
-        const sourceId = usesSource ? deps.resolveMailId(typeof args.sourceEmailId === 'string' ? args.sourceEmailId : undefined, context) : undefined;
-        if (sourceId) { args.sourceEmailId = sourceId; await deps.ensureRecentSource(sourceId, context); }
+        const needsMessage = args.mode === 'reply' || args.mode === 'reply_all' || args.mode === 'forward';
+        const usesSource = !!args.sourceEmailId || !!args.recipientFromSource || needsMessage;
+        const sourceId = usesSource ? await deps.resolveMailId(typeof args.sourceEmailId === 'string' ? args.sourceEmailId : undefined, context) : undefined;
+        if (sourceId) {
+          args.sourceEmailId = sourceId;
+          if (needsMessage && !deps.live(sourceId)) await deps.ensureMail?.(sourceId, context);
+          else await deps.ensureRecentSource(sourceId, context);
+        }
         const source = sourceId ? deps.reference(sourceId, context) : undefined;
         const accounts = deps.accounts();
         const accountId = typeof args.accountId === 'string' ? args.accountId : source?.accountId ?? deps.activeView()?.accountId ?? (accounts.length === 1 ? accounts[0].id : undefined);
         const account = accountId ? deps.account(accountId) : undefined;
         if (account) args.accountId = account.id;
-        return { args, effect, resource: { id: `draft-create:${digest([sourceId ?? null, account ? publicAccountIdentity(account) : null])}`, version: digest({ source, account: account ? accountVersion(account) : null }) } };
+        return { args, effect, resource: { id: `draft-create:${digest([sourceId ?? null, account ? publicAccountIdentity(account) : null])}`, version: digest({
+          // Fetching the body for a reply must not invalidate its own binding.
+          source: needsMessage ? sourceId : source?.fromAddresses ?? source?.from,
+          replyTo: source?.replyToAddresses, account: account ? accountVersion(account) : null,
+          ...(args.mode === 'reply_all' ? { ownAddresses: accounts.map(item => item.email) } : {})
+        }) } };
       }
       if (action === 'mail.filter') {
         const view = deps.activeView();
@@ -138,6 +154,7 @@ export function createMailOperationAdapter(deps: Dependencies): ModuleOperationA
       context.signal.throwIfAborted();
       const prepared = await adapter.prepare(action, args, context);
       if (prepared.resource?.id !== originalBinding.resource?.id) return { state: 'unknown', detail: 'Die frühere Mailaktion gehört nicht mehr zu derselben Ressource oder Kontoverbindung.' };
+      if (action === 'mail.organize') return deps.reconcileOrganization(args, _operation, context);
       if (action === 'drafts.send' || action === 'drafts.file_sent') {
         const draft = deps.state().drafts.find(item => item.id === args.draftId);
         if (!draft) return { state: 'unknown', detail: 'Der ursprüngliche Entwurf ist nicht mehr verfügbar. Es wurde kein Versand oder Ablageversuch gestartet.' };

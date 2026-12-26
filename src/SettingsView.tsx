@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Bot, ChevronDown, Monitor, Package, PanelsTopLeft, RotateCcw, Search, Workflow, X, Download } from 'lucide-react';
+import { Activity, Bot, Mic, Monitor, Package, PanelsTopLeft, RotateCcw, Search, Workflow, X, Download } from 'lucide-react';
 import { UpdateSettings } from './UpdateSettings';
 import type { AppUpdateStatus } from '../shared/app-updates';
 import { appUpdateText } from '../shared/app-update-copy';
@@ -10,7 +10,7 @@ import { AgentSettings } from './AgentSettings';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
 import { NavigationOrderSettings } from './NavigationOrderSettings';
 import { OvdBarSettings } from './OvdBarSettings';
-import { coreSettingsCategories, settingsEntries, matchesSettingsEntry, type SettingsCategoryId, type SettingsCategory, type SettingsEntry } from './settings-registry';
+import { coreSettingsCategories, normalizeSettingsText, settingsEntries, matchesSettingsEntry, type SettingsCategoryId, type SettingsCategory, type SettingsEntry } from './settings-registry';
 import { uiText, useUiLocale } from './locale';
 import { settingsText } from './settings-copy';
 import { formDetail, useFormFeedback } from './form-feedback';
@@ -25,18 +25,7 @@ import { ModuleRepositories } from './ModuleRepositories';
 import { ModuleEventSettings } from './ModuleEventSettings';
 import type { ModuleEventStatus } from '../shared/modules';
 
-const groupStorageKey = 'openvibedesk.settings.groups';
-const icons = { ai: Bot, agent: Workflow, display: Monitor, dock: PanelsTopLeft, diagnostics: Activity, updates: Download, modules: Package };
-
-function initialInstalledOpen(): boolean {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(groupStorageKey) ?? '{}');
-    if (stored && typeof stored === 'object') {
-      return (stored as { installed?: unknown }).installed !== false;
-    }
-  } catch { /* Use defaults when local storage is unavailable or invalid. */ }
-  return true;
-}
+const icons = { ai: Bot, 'ai.speech': Mic, agent: Workflow, display: Monitor, dock: PanelsTopLeft, diagnostics: Activity, updates: Download, modules: Package };
 
 export function SettingsView({ settings, assistantPinSupported, updateStatus, onUpdate }: { settings: WorkspaceSettings; assistantPinSupported: boolean; updateStatus?: AppUpdateStatus; onUpdate(patch: Partial<WorkspaceSettings>): Promise<void> }) {
   const locale = useUiLocale();
@@ -52,6 +41,7 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
     try { await onUpdate({ [key]: value }); }
     catch { if (appearanceChange.current === revision) setAppearanceError(key); }
   }
+  const [aiNavigation, setAiNavigation] = useState<{ group: 'connection' | 'models' }>();
   const [speechNavigation, setSpeechNavigation] = useState(0);
   const languageSelect = useRef<HTMLSelectElement>(null);
   const textSizeSelect = useRef<HTMLSelectElement>(null);
@@ -63,8 +53,8 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
   const [search, setSearch] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState<SettingsCategoryId>('ai');
-  const [installedOpen, setInstalledOpen] = useState(initialInstalledOpen);
-  const [searchInstalledOpen, setSearchInstalledOpen] = useState(true);
+  const [modulePage, setModulePage] = useState<'installed' | 'catalog'>('installed');
+  const [dynamicMatches, setDynamicMatches] = useState<Record<string, string>>({});
   const content = useRef<HTMLElement>(null);
   const moduleState = useWorkspaceModules();
   const moduleAttention = useModuleAttention();
@@ -75,7 +65,7 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
   const eventRequest = useRef(0);
   const [visitedModuleSettings, setVisitedModuleSettings] = useState<Set<string>>(() => new Set());
   const contributedSettings = moduleSettings(moduleState.modules, visitedModuleSettings);
-  const categories: SettingsCategory[] = [...coreCategories, ...contributedSettings.map(item => ({ id: item.categoryId, title: item.title, description: item.description ?? '', icon: item.icon, order: item.order }))].sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+  const categories: SettingsCategory[] = [...coreCategories, { id: 'ai.speech', title: copy.speech, description: '' }, ...contributedSettings.map(item => ({ id: item.categoryId, title: item.title, description: item.description ?? '', icon: item.icon, order: item.order }))].sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
   const entries: SettingsEntry[] = [...settingsEntries, ...contributedSettings.map(item => ({ id: `${item.moduleId}.${item.id}`, category: item.categoryId, title: item.title, description: item.description ?? '', keywords: (item.keywords ?? []).join(' '), apply: 'save' as const }))];
   const categoryIds = useRef(new Set<string>());
   categoryIds.current = new Set(categories.map(item => item.id));
@@ -85,7 +75,8 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
       const envelope = settingsPreparationSchema.safeParse(request);
       if (!envelope.success) return;
       const suggestion = { ...envelope.data, token: ++preparationToken.current };
-      setActive(suggestion.category); setSearch('');
+      setActive(suggestion.category === 'ai' && suggestion.kind === 'speech' ? 'ai.speech' : suggestion.category); setSearch('');
+      if (suggestion.category === 'modules') setModulePage('catalog');
       if (coreCategories.some(category => category.id === suggestion.category)) setPreparation(suggestion);
       else setModuleSuggestions(items => [...items, suggestion]);
     });
@@ -93,9 +84,12 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
       if (!request || typeof request !== 'object') return;
       if (request.category && (categoryIds.current.has(request.category) || ['mail', 'modules'].includes(request.category))) setActive(request.category);
       const query = typeof request.search === 'string' ? request.search.slice(0, 200) : '';
-      if (query.trim()) setSearchInstalledOpen(true);
       setSearch(query);
-      if (request.sectionId === 'ai.speech') setSpeechNavigation(value => value + 1);
+      if (request.sectionId === 'ai.speech') { setActive('ai.speech'); setSpeechNavigation(value => value + 1); }
+      if (request.sectionId === 'ai.connection' || request.sectionId === 'ai.models') {
+        setAiNavigation({ group: request.sectionId === 'ai.connection' ? 'connection' : 'models' });
+      }
+      if (request.category === 'modules') setModulePage(request.sectionId === 'modules.repositories' ? 'catalog' : 'installed');
       if (request.sectionId === 'display.language') setLanguageNavigation(value => value + 1);
     });
     return () => { unsubscribeOpen(); unsubscribePrepare(); unsubscribeNavigate(); };
@@ -115,10 +109,22 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
     finally { setModuleBusy(undefined); }
   }
   const searching = search.trim().length > 0;
-  useEffect(() => { content.current?.scrollTo({ top: 0 }); }, [active, searching]);
+  useEffect(() => { content.current?.scrollTo({ top: 0 }); }, [active, search, modulePage]);
   const matchingCategories = new Set(searching
     ? entries.filter(entry => matchesSettingsEntry(entry, search, categories)).map(entry => entry.category)
     : []);
+  const searchTerms = normalizeSettingsText(search).split(/\s+/).filter(Boolean);
+  const matchingInstalled = moduleState.modules.filter(module => {
+    const text = normalizeSettingsText(`${module.title} ${module.id}`);
+    return searchTerms.every(term => text.includes(term));
+  });
+  const showAllInstalled = searching && matchesSettingsEntry(settingsEntries.find(entry => entry.id === 'modules.installed')!, search, categories);
+  if (searching) {
+    if (matchingInstalled.length) matchingCategories.add('modules');
+    for (const item of contributedSettings) {
+      if (item.dynamicSearch && dynamicMatches[item.categoryId] === search) matchingCategories.add(item.categoryId);
+    }
+  }
   const visible = (id: SettingsCategoryId) => searching
     ? matchingCategories.has(id)
     : active === id;
@@ -145,7 +151,8 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
   }
   const category = categories.find(item => item.id === active) ?? categories[0];
   const availableModuleSettings = contributedSettings.map(item => item.categoryId).join('|');
-  const visibleModuleSettings = contributedSettings.filter(item => visible(item.categoryId)).map(item => item.categoryId).join('|');
+  // Only trusted adapters opting into local matching need to mount on first search.
+  const visibleModuleSettings = contributedSettings.filter(item => visible(item.categoryId) || searching && item.dynamicSearch).map(item => item.categoryId).join('|');
   useEffect(() => {
     const available = new Set(availableModuleSettings.split('|').filter(Boolean));
     const visible = visibleModuleSettings.split('|').filter(Boolean);
@@ -157,7 +164,6 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
   }, [availableModuleSettings, visibleModuleSettings]);
 
   function updateSearch(value: string) {
-    if (value.trim()) setSearchInstalledOpen(true);
     setSearch(value);
   }
 
@@ -168,34 +174,35 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
 
   function chooseCategory(id: SettingsCategoryId) {
     setActive(id);
+    if (id === 'ai.speech') setSpeechNavigation(value => value + 1);
     setSearch('');
     const owner = contributedSettings.find(item => item.categoryId === id)?.moduleId;
-    const ids = owner ? moduleAttention.filter(item => item.moduleId === owner).map(item => item.id) : [];
+    const ids = owner ? moduleAttention.filter(item => item.moduleId === owner && (!item.acknowledgeOn || item.acknowledgeOn === 'settings')).map(item => item.id) : [];
     if (owner && ids.length) void window.workspace.acknowledgeModuleAttention(owner, ids).catch(() => {});
-  }
-
-  function toggleInstalled() {
-    if (searching) { setSearchInstalledOpen(!searchInstalledOpen); return; }
-    const next = !installedOpen;
-    setInstalledOpen(next);
-    try { localStorage.setItem(groupStorageKey, JSON.stringify({ installed: next })); } catch { /* The current session remains usable. */ }
   }
 
   const preparedFor = (category: string, kind: string) => preparation?.category === category && preparation.kind === kind ? preparation : undefined;
   const matches = (id: string) => !searching || matchesSettingsEntry(settingsEntries.find(item => item.id === id)!, search, categories);
   const navigation = categories.map(item => {
     const owner = contributedSettings.find(category => category.categoryId === item.id)?.moduleId;
-    const notices = owner ? moduleAttention.filter(notice => notice.moduleId === owner) : [];
+    const notices = owner ? moduleAttention.filter(notice => notice.moduleId === owner && (!notice.acknowledgeOn || notice.acknowledgeOn === 'settings')) : [];
     const updateNotice = item.id === 'updates' && !!updateStatus?.update && !updateStatus.ignored;
+    const title = item.id === 'modules' ? copy.management : item.title;
     const noticeLabel = updateNotice ? appUpdateText[locale].available : notices.length ? hostText.notices(notices.length) : '';
     return {
-      ...item,
+      ...item, title,
       Icon: icons[item.id as keyof typeof icons] ?? moduleIcon(item.icon),
-      label: noticeLabel ? `${item.title} · ${noticeLabel}` : item.title,
+      label: noticeLabel ? `${title} · ${noticeLabel}` : title,
       noticeDetail: notices.map(notice => notice.message).join(' · ') || noticeLabel,
       pulseUntil: notices.length ? Math.max(...notices.map(notice => notice.pulseUntil)) : updateNotice ? 0 : undefined
     };
   });
+  const groups = [
+    { title: copy.assistant, ids: ['ai', 'ai.speech', 'agent'] },
+    { title: copy.app, ids: ['display', 'dock'] },
+    { title: copy.modules, ids: ['modules', ...contributedSettings.map(item => item.categoryId)] },
+    { title: copy.systemGroup, ids: ['updates', 'diagnostics'] }
+  ].map(group => ({ title: group.title, items: group.ids.map(id => navigation.find(item => item.id === id)!) }));
   const markedCategories = navigation.filter(item => item.pulseUntil !== undefined);
   const moduleDescription = contributedSettings.find(item => item.categoryId === category.id)?.description;
   return <div className="settings-view">
@@ -210,16 +217,23 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
       <div className="settings-category-picker">
         <select aria-label={copy.categories} value={searching ? '' : category.id} onChange={event => chooseCategory(event.target.value)}>
           {searching && <option value="" disabled>{copy.results}</option>}
-          {navigation.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          {groups.map(group => <optgroup key={group.title} label={group.title}>
+            {group.items.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </optgroup>)}
         </select>
         {markedCategories.length > 0 && <ModuleAttentionDot pulseUntil={Math.max(...markedCategories.map(item => item.pulseUntil ?? 0))} />}
       </div>
-      <nav className="settings-category-nav" aria-label={copy.categories}>{navigation.map(({ id, Icon, title, label, noticeDetail, pulseUntil }) => (
+      <nav className="settings-category-nav" aria-label={copy.categories}>{groups.map(group => (
+        <div key={group.title} role="group" aria-label={group.title}>
+        <div className="settings-nav-heading" aria-hidden="true">{group.title}</div>
+        {group.items.map(({ id, Icon, title, label, noticeDetail, pulseUntil }) => (
         <button type="button" key={id} className={!searching && active === id ? 'active' : ''} aria-label={label} title={noticeDetail || undefined}
           aria-current={!searching && active === id ? 'page' : undefined} onClick={() => chooseCategory(id)}>
           <span className="module-attention-icon"><Icon size={16} aria-hidden="true" />{pulseUntil !== undefined && <ModuleAttentionDot pulseUntil={pulseUntil} />}</span>
           <span>{title}</span>
         </button>
+        ))}
+        </div>
       ))}</nav>
     </aside>
     <main className="settings-view-content" ref={content}>
@@ -227,10 +241,10 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
       <div role="status" className={searching && !matchingCategories.size ? 'settings-empty' : 'sr-only'}>
         {searching && (matchingCategories.size ? copy.matchingCategories(matchingCategories.size) : copy.noResults)}
       </div>
-      <section hidden={!visible('ai')} aria-label={categoryTitle('ai')}>
+      <section hidden={searching ? !visible('ai') : active !== 'ai' && active !== 'ai.speech'} aria-label={!searching && active === 'ai.speech' ? copy.speech : categoryTitle('ai')}>
         {searching && <h2 className="settings-result-category">{categoryTitle('ai')}</h2>}
-        <div hidden={searching && !settingsEntries.some(entry => entry.category === 'ai' && entry.id !== 'ai.speech' && matchesSettingsEntry(entry, search))}><AiSettings preparation={preparedFor('ai', 'ai')} searchQuery={search} onClearSearch={() => { setActive('ai'); setSearch(''); }} /></div>
-        <SpeechSettings navigationRequest={speechNavigation} preparation={preparedFor('ai', 'speech')} searchQuery={search} />
+        <div hidden={!searching && active === 'ai.speech' || searching && !settingsEntries.some(entry => entry.category === 'ai' && entry.id !== 'ai.speech' && matchesSettingsEntry(entry, search))}><AiSettings navigation={aiNavigation} preparation={preparedFor('ai', 'ai')} searchQuery={search} onClearSearch={() => { setActive('ai'); setSearch(''); }} /></div>
+        <div hidden={!searching && active !== 'ai.speech'}><SpeechSettings navigationRequest={speechNavigation} preparation={preparedFor('ai', 'speech')} searchQuery={search} /></div>
       </section>
       <section hidden={!visible('agent')} aria-label={categoryTitle('agent')}>
         {searching && <h2 className="settings-result-category">{categoryTitle('agent')}</h2>}
@@ -278,43 +292,52 @@ export function SettingsView({ settings, assistantPinSupported, updateStatus, on
       <section hidden={!visible('modules')} aria-label={categoryTitle('modules')} className="module-management">
         {searching && <h2 className="settings-result-category">{categoryTitle('modules')}</h2>}
         {(moduleError || moduleState.error) && <p className="settings-feedback error" role="alert">{moduleError || moduleState.error}</p>}
-        <details className="workspace-settings-group installed-module-settings" open={searching ? searchInstalledOpen : installedOpen} hidden={searching && !matchesSettingsEntry(settingsEntries.find(entry => entry.id === 'modules.installed')!, search, categories)}>
-        <summary onClick={event => { event.preventDefault(); toggleInstalled(); }}><span><strong>{copy.installed}</strong><small>{moduleState.loading ? copy.loading : copy.moduleCount(moduleState.modules.filter(module => module.status === 'ready').length, moduleState.modules.length)}</small></span><ChevronDown size={16} aria-hidden="true" /></summary>
+        {!searching && <div className="settings-module-switch" role="group" aria-label={copy.modules}>
+          <button type="button" aria-pressed={modulePage === 'installed'} onClick={() => setModulePage('installed')}>{copy.installedTab}</button>
+          <button type="button" aria-pressed={modulePage === 'catalog'} onClick={() => setModulePage('catalog')}>{copy.catalogTab}</button>
+        </div>}
+        <div className="workspace-settings-group installed-module-settings" hidden={searching ? !showAllInstalled && !matchingInstalled.length : modulePage !== 'installed'}>
+        <div className="installed-module-count" hidden={searching && !showAllInstalled}>{moduleState.loading ? copy.loading : copy.moduleCount(moduleState.modules.filter(module => module.status === 'ready').length, moduleState.modules.length)}</div>
         <div className="installed-module-list">
         {moduleState.loading && <p role="status">{copy.loadingModules}</p>}
         {eventStatusError && <p className="module-event-error" role="alert">{copy.eventsFailed}</p>}
-        {moduleState.modules.map(module => {
+        {(searching && !showAllInstalled ? matchingInstalled : moduleState.modules).map(module => {
+          const configuration = contributedSettings.find(item => item.moduleId === module.id);
           const failedAdapter = module.status === 'invalid' && !!module.manifest;
           const canRestart = module.status === 'runtime_failed';
           const canDisable = module.status === 'ready' || failedAdapter || canRestart;
-          const action = canRestart ? 'restart' : canDisable ? 'disable' : 'enable';
+          const action = canRestart ? 'restart' : 'enable';
           const statusLabel = failedAdapter ? copy.moduleError : copy.status[module.status];
           const canChange = !module.required && (canDisable || module.status === 'disabled' || module.status === 'approval_required');
           return <div className="module-management-row" key={module.id}>
             <Package size={17} aria-hidden="true" />
             <div>
               <div className="installed-module-heading"><strong>{module.title}</strong><span className="module-status" role="status">{statusLabel}{module.required && ` · ${copy.required}`}</span></div>
-              <details className="installed-module-details" open={searching || undefined}>
+              <details className="installed-module-details">
                 <summary>{copy.details}</summary>
                 <small>{module.id} · {module.version || copy.unknownVersion} · {module.source === 'builtin' ? copy.bundled : copy.additional}</small>
                 <p>{module.description}</p>
-                {canRestart && canChange && <button type="button" disabled={!!moduleBusy} onClick={() => void changeModule(module.id, 'disable')}>{copy.disable}</button>}
+                {canDisable && canChange && <button type="button" disabled={!!moduleBusy} onClick={() => void changeModule(module.id, 'disable')}>{copy.disable}</button>}
               </details>
               {module.reason && <p className="installed-module-reason">{formDetail(module.reason, locale)}</p>}
               {!!module.manifest?.contributions.events?.subscriptions.length && <ModuleEventSettings module={module} status={eventStatus.find(item => item.moduleId === module.id)} busy={!!moduleBusy} onChange={topics => void setSubscriptions(module.id, topics)} />}
             </div>
-            {canChange && <button type="button" disabled={!!moduleBusy} onClick={() => void changeModule(module.id, action)}>
+            {configuration && module.status === 'ready' && <button type="button" onClick={() => chooseCategory(configuration.categoryId)}>{copy.configure}</button>}
+            {canChange && (!canDisable || canRestart) && <button type="button" disabled={!!moduleBusy} onClick={() => void changeModule(module.id, action)}>
               {moduleBusy === module.id ? copy.changing : module.status === 'approval_required' ? copy.approve : copy[action]}
             </button>}
           </div>;
         })}
         </div>
-        </details>
-        <div hidden={searching && !matchesSettingsEntry(settingsEntries.find(entry => entry.id === 'modules.repositories')!, search, categories)}><ModuleRepositories preparation={preparedFor('modules', 'module-repository')} searchQuery={search} installedModules={moduleState.modules} moduleBusy={!!moduleBusy} onActivate={id => changeModule(id, 'enable')} /></div>
+        </div>
+        <div hidden={searching ? !matchesSettingsEntry(settingsEntries.find(entry => entry.id === 'modules.repositories')!, search, categories) : modulePage !== 'catalog'}><ModuleRepositories preparation={preparedFor('modules', 'module-repository')} searchQuery={search} installedModules={moduleState.modules} moduleBusy={!!moduleBusy} onActivate={id => changeModule(id, 'enable')} /></div>
       </section>
       {contributedSettings.filter(item => visitedModuleSettings.has(item.categoryId)).map(item => <section key={`${item.moduleId}:${item.id}`} hidden={!visible(item.categoryId)} aria-label={item.title}>
         {searching && <h2 className="settings-result-category">{item.title}</h2>}
-        <item.Component title={item.title} suggestions={moduleSuggestions.filter(itemSuggestion => itemSuggestion.category === item.categoryId)} onDismissSuggestion={dismissModuleSuggestion} searchQuery={search} />
+        <item.Component title={item.title} onSearchMatch={item.dynamicSearch && searching ? match => {
+          const value = match ? search : '';
+          setDynamicMatches(current => current[item.categoryId] === value ? current : { ...current, [item.categoryId]: value });
+        } : undefined} suggestions={moduleSuggestions.filter(itemSuggestion => itemSuggestion.category === item.categoryId)} onDismissSuggestion={dismissModuleSuggestion} searchQuery={search} />
       </section>)}
     </main>
   </div>;

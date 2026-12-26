@@ -46,7 +46,7 @@ export const settingsEntries = [
   { id: 'agent.context', category: 'agent', title: 'Kontext', description: 'Gesamtbudget, Antwortreserve, Werkzeuge und Chatverlauf', keywords: 'agent kontext context gesamtkontext gesamtbudget anfrage request tokens token schätzung geschätzt antwort reserve antwortreserve ausgabe output verlauf history ältere nachrichten historie zeichen text budget werkzeuge tools aktiv geladen schema schemas beschreibungen limit grenzen speicher', defaultValue: { contextTokenBudget: defaultAgentSettings.contextTokenBudget, outputTokenReserve: defaultAgentSettings.outputTokenReserve, maxActiveTools: defaultAgentSettings.maxActiveTools, toolSchemaBudget: defaultAgentSettings.toolSchemaBudget, historyMessageLimit: defaultAgentSettings.historyMessageLimit, historyCharBudget: defaultAgentSettings.historyCharBudget }, apply: 'save' },
   { id: 'agent.transport', category: 'agent', title: 'Verbindung & Fehlerbehandlung', description: 'Anbieterwartezeit und Wiederholungen bei Übertragungsfehlern', keywords: 'agent verbindung anbieter provider wartezeit timeout request fehler übertragung wiederholung wiederholungen retry retries versuche streaming stream werkzeugantwort transport', defaultValue: { requestTimeoutSeconds: defaultAgentSettings.requestTimeoutSeconds, transportRetries: defaultAgentSettings.transportRetries }, apply: 'save' },
   { id: 'display.language', category: 'display', title: 'Oberflächensprache', description: 'Sprache der Bedienoberfläche', keywords: 'display language locale interface anzeigesprache systemsprache menüsprache übersetzung sprache deutsch german englisch english system auto automatic', defaultValue: defaultSettings.language, apply: 'immediate' },
-  { id: 'display.textSize', category: 'display', title: 'Textgröße', description: 'Größerer Text für Mail, Chat und Entwürfe.', keywords: 'darstellung anzeige ansicht aussehen bildschirm schrift schriftgröße text textgröße groß größer klein lesbarkeit text size larger font readability', defaultValue: defaultSettings.textSize, apply: 'immediate' },
+  { id: 'display.textSize', category: 'display', title: 'Textgröße', description: 'Größerer Text in den Fenstern.', keywords: 'darstellung anzeige ansicht aussehen bildschirm schrift schriftgröße text textgröße groß größer klein lesbarkeit text size larger font readability', defaultValue: defaultSettings.textSize, apply: 'immediate' },
   { id: 'display.assistantAlwaysOnTop', category: 'display', title: 'Assistent im Vordergrund halten', description: 'Assistentenfenster anheften', keywords: 'assistant agent chat fenster pin pinnen anpinnen fixieren lösen schwebend immer oben vordergrund keep assistant on top always above window unpin floating', defaultValue: defaultSettings.assistantAlwaysOnTop, apply: 'immediate' },
   barAppearanceEntry,
   barBehaviorEntry,
@@ -55,7 +55,7 @@ export const settingsEntries = [
     'aktualisierung aktuell neu version update software release installer download alpha beta vorschau stabil start startup github automatische updates preview stable',
     ...Object.values(appUpdateText).flatMap(copy => [copy.currentVersion, copy.channel, copy.atStartup, copy.check])
   ].join(' '), apply: 'immediate' },
-  { id: 'modules.installed', category: 'modules', title: 'Installierte Module', description: 'Module aktivieren, deaktivieren und ihren Zustand prüfen', keywords: 'modul module plugin plugins erweiterung zusatz addon aktiv deaktiv neustart neu starten absturz abgestürzt angehalten status freigabe ereignis ereignisse event events abonnement abonnements hintergrund gedächtnis memory lernen automatisch zustellung warteschlange quellen', apply: 'immediate' },
+  { id: 'modules.installed', category: 'modules', title: 'Installierte Module', description: 'Module aktivieren, deaktivieren und ihren Zustand prüfen', keywords: 'modul module plugin plugins erweiterung zusatz addon aktiv deaktiv neustart neu starten absturz abgestürzt angehalten status freigabe ereignis ereignisse event events abonnement abonnements hintergrund gedächtnis memory lernen automatisch zustellung warteschlange', apply: 'immediate' },
   { id: 'modules.repositories', category: 'modules', title: 'Modulquellen & Katalog', description: 'Öffentliche und private Repositories, Module installieren und aktualisieren', keywords: 'repository repositories repo github quelle quellen katalog catalog modul module herunterladen download installieren installation aktualisieren update updates token privat private firma unternehmen zugang erweiterung plugin', apply: 'save' },
   navigationOrderEntry
 ] as const;
@@ -72,20 +72,20 @@ const englishSearch: Record<string, string> = {
   'dock.appearance': 'bar layout appearance size orientation',
   'dock.behavior': 'behavior keep on top collapse hide automatically',
   'diagnostics.logging': 'diagnostic logging export clear logs',
-  'modules.installed': 'installed modules enable disable restart stopped crashed recover',
+  'modules.installed': 'installed modules manage verwalten enable disable restart stopped crashed recover',
   'modules.repositories': 'module repositories catalog install update',
   'modules.navigationOrder': 'entries order sort reorder modules'
 };
 
-function normalize(text: string): string {
+export function normalizeSettingsText(text: string): string {
   return text.toLocaleLowerCase('de-DE').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[-_]/g, ' ').trim();
 }
 
 export function matchesSettingsEntry(entry: SettingsEntry, query: string, categories: readonly SettingsCategory[] = settingsCategories): boolean {
-  const terms = normalize(query).split(/\s+/).filter(Boolean);
+  const terms = normalizeSettingsText(query).split(/\s+/).filter(Boolean);
   const category = categories.find(item => item.id === entry.category) ?? { title: entry.category, description: '' };
   const core = settingsCategories.find(item => item.id === entry.category);
   const alternate = core && englishCategories[core.id];
-  const haystack = normalize(`${category.title} ${category.description} ${core?.title ?? ''} ${core?.description ?? ''} ${alternate?.title ?? ''} ${alternate?.description ?? ''} ${entry.title} ${entry.description} ${entry.keywords} ${englishSearch[entry.id] ?? ''}`);
+  const haystack = normalizeSettingsText(`${category.title} ${core?.title ?? ''} ${alternate?.title ?? ''} ${entry.title} ${entry.description} ${entry.keywords} ${englishSearch[entry.id] ?? ''}`);
   return terms.every(term => haystack.includes(term));
 }

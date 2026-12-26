@@ -8,6 +8,7 @@ import type { ModuleOperationAdapter } from '../../../electron/module-host';
 import type { CapabilityContext, WorkspaceCapabilityRegistry } from '../../../electron/workspace-capabilities';
 import { MAX_DOCUMENT_BYTES, type DocumentContent } from '../../../shared/documents';
 import type { UiLocale } from '../../../shared/locale';
+import { pageRef } from '../page-reference';
 import { moduleReferenceInputSchema, moduleReferenceKey, type ModuleReference, type ModuleReferenceInput, type ModuleReferenceSummary, type ModuleResultTarget } from '../../../shared/references';
 import { documentIdSchema, pdfCapabilityDefinitions as tools } from './capabilities';
 import type { PdfQuery, PdfTextResult } from './text-worker';
@@ -37,7 +38,6 @@ const labels = {
 const digest = (data: Uint8Array | string) => createHash('sha256').update(data).digest('hex');
 const documentId = (source: ModuleReferenceInput, revision: string) => digest(JSON.stringify([moduleReferenceKey(source), revision]));
 const documentRef = (id: string): ModuleReferenceInput => ({ moduleId: 'ovd-pdf', type: 'document', id });
-const pageRef = (id: string, page: number): ModuleReferenceInput => ({ moduleId: 'ovd-pdf', type: 'page', id: id + ':' + page });
 const pageIdPattern = /^([a-f0-9]{64}):([1-9][0-9]{0,7})$/;
 
 export function createPdfModule(host: PdfHost) {
@@ -158,10 +158,10 @@ export function createPdfModule(host: PdfHost) {
   async function loadView(target: ModuleResultTarget, previous: CapabilityContext) {
     const context = contextFor(previous);
     if (target.moduleId !== 'ovd-pdf' || !['document', 'page'].includes(target.type)) throw new Error(text().missing);
-    const { row, page } = await locate(target.id);
+    const { document, row, page } = await locate(target.id);
     if ((target.type === 'page') !== !!page) throw new Error(text().missing);
     const bytes = await verifiedBytes(row, context);
-    return { title: row.title, bytes, page: page ?? 1 };
+    return { documentId: document, title: row.title, bytes, page: page ?? 1 };
   }
   async function readOrSearch(id: string, query: Exclude<PdfQuery, { kind: 'inspect' }>, previous: CapabilityContext) {
     const context = contextFor(previous), row = await recordFor(id);

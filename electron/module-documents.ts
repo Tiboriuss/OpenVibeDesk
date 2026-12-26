@@ -2,7 +2,7 @@ import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { z } from 'zod';
-import { MAX_DOCUMENT_BYTES, type DocumentContent, type DocumentDescription } from '../shared/documents';
+import { documentHandlersFor, MAX_DOCUMENT_BYTES, type DocumentContent, type DocumentDescription } from '../shared/documents';
 import { moduleReferenceInputSchema, type ModuleReferenceInput } from '../shared/references';
 import type { ModuleHost } from './module-host';
 import type { CapabilityContext } from './workspace-capabilities';
@@ -69,12 +69,7 @@ export class ModuleDocuments {
     const { adapter, ensureCurrent } = await this.source(source, context);
     const info = description.parse(await adapter.describeDocument(source.id, context));
     ensureCurrent();
-    const candidates = this.host.registry.listModules().filter(module => module.status === 'ready')
-      .flatMap(module => (module.manifest?.contributions.documentHandlers ?? [])
-        .filter(handler => handler.mediaTypes.includes(info.mediaType)).map(handler => ({ module, handler })));
-    // An installed extension cannot silently take over a format handled by a bundled reader.
-    const candidatesBuiltIn = candidates.filter(item => item.module.source === 'builtin');
-    const preferred = candidatesBuiltIn.length ? candidatesBuiltIn : candidates;
+    const preferred = documentHandlersFor(this.host.registry.listModules(), info.mediaType);
     if (!preferred.length && allowPlainReference) return source;
     if (!preferred.length) throw new Error(this.locale() === 'en' ? 'No enabled reader supports this document.' : 'Kein aktiver Leser unterstützt dieses Dokument.');
     if (preferred.length !== 1) throw new Error(this.locale() === 'en' ? 'Multiple readers support this format. Enable one reader in Settings.' : 'Mehrere Leser unterstützen dieses Format. Aktiviere einen Leser in den Einstellungen.');

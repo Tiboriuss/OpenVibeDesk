@@ -2,20 +2,21 @@
 
 [Repository overview](README.md) · [Documentation](docs/README.md) · [Repository working rules](AGENTS.md)
 
-OpenVibeDesk is an early project. Issues and pull requests are welcome; explain the goal and proposed approach before making a substantial change.
+For substantial changes, describe the problem and your proposed approach in an issue or pull request. Keep documentation in English and separate current behavior from planned work.
 
-Keep repository documentation in **English**, distinguish implemented behavior from design targets, and update links when headings or paths change. Visible names, logos, colors, and interfaces follow the [brand guide](docs/brand.md). Use the 20 supplied `ovd-*.svg` masters in [assets/brand](assets/brand/) without redrawing the pupils, upper V, separate violet triangle, or outlined wordmark. [Design tokens](assets/brand/source/tokens.json) are the canonical values; bundle Manrope with its [SIL OFL license](assets/brand/fonts/OFL.txt).
+- **Change the desktop app** — [Development](#development) · [Architecture](docs/architecture.md) · [Desktop interaction](docs/desktop-interaction.md)
+- **Build an integration** — [Choose an extension path](#building-modules) · [Sample Notes module](examples/notes-module/README.md) · [Publish a package](docs/module-repositories.md#publish-a-module)
 
 ## Development
 
-Install Node.js 22.13 or newer and pnpm 11.25.0. The [getting-started guide](docs/getting-started.md) covers installation and first-run setup. From the repository directory:
+Use Node.js 22.13 or newer and pnpm 11.25.0. Follow [Getting started](docs/getting-started.md) for first-run setup. Run these commands in the repository directory.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-The development command builds once and opens Electron. Restart it after source changes. Relevant commands are declared in [package.json](package.json):
+`pnpm dev` builds once and opens Electron. Restart it after source changes. Other [package scripts](package.json) cover checks and packaging.
 
 | Command | Use |
 | --- | --- |
@@ -26,28 +27,25 @@ The development command builds once and opens Electron. Restart it after source 
 | `pnpm pack:win` | Produce a Windows NSIS installer in `release/`. |
 | `pnpm pack:linux` | Produce a Linux AppImage in `release/`. |
 
-Validate the affected workflow in the app first. Describe the behavior before and after the change and how you checked it. macOS development has been exercised in practice; further platform and installer checks remain. Packaging scripts alone do not establish that every target can be built or run on every host.
+### Before submitting
 
-Do not add routine test suites or push/PR test workflows. The user-authorized [release installer workflow](docs/releases.md) is the exception: it packages macOS/Windows installers without trusted publisher certificates for published releases and supports an explicit manual validation build. Use focused existing tests or temporary checks when they establish something necessary. For application changes, check both the interface and assistant path through the shared capabilities. Documentation changes should be checked for correct commands, links, and consistency with the code.
-
-Do not commit user data, API keys, `.env` files, databases, or generated application build outputs. Use synthetic data and temporary test credentials; never send real mail or modify a real mailbox to validate a change. Preserve Electron's process boundaries: no renderer Node integration and no unrestricted IPC bridge. See the [architecture](docs/architecture.md).
+- Exercise the affected workflow in the app and through an equivalent Assistant request. Describe the change and the checks you ran. Use synthetic data or a designated test mailbox. Never send real mail or change an existing mailbox for testing.
+- Use relevant existing tests or focused temporary checks. Avoid routine new suites and push/PR test workflows. The [release workflow](docs/releases.md) packages macOS and Windows installers on publication and supports manual validation builds. A successful build alone cannot verify installation on another platform.
+- Keep user data, keys, `.env` files, databases and generated builds out of commits. Preserve the [process boundaries](docs/architecture.md#processes-and-trust-boundaries). Keep Node integration disabled in renderers and expose only named IPC operations.
+- Check commands, links and examples against the implementation. For visual changes, follow the [brand guide](docs/brand.md), use the [supplied SVG masters](assets/brand/) unchanged and apply the [design tokens](assets/brand/source/tokens.json). Bundle Manrope with its [SIL OFL license](assets/brand/fonts/OFL.txt).
 
 ## Building modules
 
-Use the [desktop interaction rules](docs/desktop-interaction.md) when contributing a window, command bar, settings form or reference picker. Bundled and self-contained HTML views share the same keyboard, layout and feedback conventions.
-
-The OVD Assistant is the required `ovd-assistant` module. Domain modules register through a manifest; the chat must not need module-specific prompts or hardcoded tool catalogs. A company module can own its windows, settings, domain functions and chat references without changing OVD core.
-
-Choose the extension path that matches the work:
+The required `ovd-assistant` module discovers domain tools from manifests. A company integration can supply its own views, settings, tools and chat references without changing the Assistant prompt or maintaining a second tool catalog. Follow the [desktop interaction rules](docs/desktop-interaction.md) for both bundled windows and standalone HTML views.
 
 | Need | Extension path |
 | --- | --- |
-| Install or update an existing module | Add a source under **Settings → Modules**; follow [module repositories](docs/module-repositories.md). |
+| Install or update an existing module | Add a source under **Settings → Modules → Manage → Catalog** and follow [module repositories](docs/module-repositories.md). |
 | Build a company integration with its own interface | Create a standalone **process module** using the contract below. Distribute its prebuilt files through a public/private catalog or copy its folder locally. |
 | Make an existing MCP server's tools available | Configure the bundled [MCP module](modules/ovd-mcp/README.md). An MCP server is a connection, not an installed OVD module with its own views. |
 | Change a bundled OVD domain or the host itself | Work in this checkout and retain the shared UI/Assistant services and [process boundaries](docs/architecture.md#processes-and-trust-boundaries). |
 
-These examples demonstrate different parts of the contract. The built-in adapters are architecture references; they cannot be copied unchanged into a repository package.
+Start a standalone module from Notes. The bundled examples use host adapters and cannot be distributed unchanged as process modules.
 
 | Example | Demonstrates |
 | --- | --- |
@@ -59,7 +57,16 @@ These examples demonstrate different parts of the contract. The built-in adapter
 
 The separate [public catalog](docs/module-repositories.md#try-the-public-catalog) also distributes Notes, Skill Library and Memory. Those packages have their own versions and host requirements. Their presence in a repository does not make them built-in features or require module-specific branches in the Assistant.
 
-A practical authoring sequence is: start with Notes, choose a stable module ID, implement shared domain tools and their schemas, connect the interface to those tools, then add references or attention hints where useful. Exercise that module through both the interface and a concrete Assistant request before [publishing its package](docs/module-repositories.md#publish-a-module). Adding a module does not require editing the Assistant prompt.
+### Module authoring guide
+
+| Task | Contract |
+| --- | --- |
+| Identify the package and its requirements | [Installation and approval](#installation-and-approval) · [Manifest](#manifest-and-contributions) · [Host API](#host-api-compatibility) · [Package limits](#execution-model-and-package-limits) |
+| Share domain functions between the UI and Chat | [Backend lifecycle](#backend-lifecycle) · [Discovery](#discovery-and-context-budgets) · [Queries](#queries-time-and-result-completeness) · [Durable actions](#durable-action-hooks) |
+| Build the interface | [HTML views](#html-views) · [Unsaved edits](#protecting-unsaved-edits) · [Settings proposals](#settings-proposals-from-chat) · [Localization](#localized-contributions) |
+| Connect resources to Chat | [References](#resource-references) · [Clickable results](#clickable-chat-results) · [Document handoff](#document-handoff) |
+| Respond to changes | [Events](#module-event-subscriptions) · [Attention indicators](#module-attention-indicators) · [Memory retrieval](#automatic-memory-retrieval) |
+| Distribute the module | [Validate](#validate-a-module) · [Publish](docs/module-repositories.md#publish-a-module) |
 
 ### Installation and approval
 
@@ -67,7 +74,7 @@ Custom modules are discovered at startup from `<userData>/modules/<module-folder
 
 For distribution through a public or private repository, see [module repositories](docs/module-repositories.md). The catalog helper prepares versioned packages and checksums without executing module code. Repository installs and updates are discovered immediately, but installation and execution approval remain separate steps. A repository is a catalog plus prebuilt files; OVD does not clone an arbitrary source checkout or build it on the user's machine.
 
-After manually copying a module, restart OVD and open **Settings → Modules** (German: **Einstellungen → Module**). Third-party modules require explicit approval of their current file fingerprint. Changed files require new approval. Disabling a module removes its contributions and capabilities without deleting its data.
+After manually copying a module, restart OVD and open **Settings → Modules → Manage** (German: **Einstellungen → Module → Verwalten**). Third-party modules require explicit approval of their current file fingerprint. Changed files require new approval. Disabling a module removes its contributions and capabilities without deleting its data.
 
 Approvals and disabled IDs are stored in `<userData>/module-settings.json`; module-owned data belongs under `<userData>/module-data/<moduleId>/`. Keep the module ID stable across updates: it identifies its data, references, tools and installation provenance. Never write user data into the installed package directory: it changes the approved fingerprint and conflicts with repository updates. Updates preserve the data directory; the author must handle any data-format migration safely. See [local data](docs/getting-started.md#local-data).
 
@@ -97,7 +104,17 @@ Navigation contributions appear in the [OVD-Bar](docs/ovd-bar.md), whose orienta
 
 ### Host API compatibility
 
-`apiVersion: 1` identifies the manifest format. Use the optional `hostApi` field when your module requires a particular host API revision. OVD v0.1.16 provides host API revision **5**. Revision 2 introduced `chats.attach_reference`. Revision 3 adds the [close lifecycle for editable HTML](#protecting-unsaved-edits). Revision 4 adds [clickable chat results](#clickable-chat-results). Revision 5 adds [document handoff](#document-handoff). A module that only needs the reference action can use the following minimum.
+OVD v0.1.17 supports **manifest format 1** (`apiVersion`) and **host API revision 5** (`hostApi`). Both are independent of your package version. Set the lowest host revision that provides all required features.
+
+| Minimum revision | Feature introduced |
+| --- | --- |
+| 1 | Base process module contract. Assumed when `hostApi` is absent. |
+| 2 | [Attach a resource to a chat draft](#resource-references) with `chats.attach_reference`. |
+| 3 | [Protect unsaved edits](#protecting-unsaved-edits) when an HTML view closes. |
+| 4 | [Clickable chat results](#clickable-chat-results). |
+| 5 | [Document handoff](#document-handoff). |
+
+A module that needs the reference action and no newer features can declare the following minimum.
 
 ```json
 {
@@ -106,9 +123,9 @@ Navigation contributions appear in the [OVD-Bar](docs/ovd-bar.md), whose orienta
 }
 ```
 
-`min` and optional `max` are inclusive positive integer revisions. Set `max` only for a known upper compatibility limit. Existing API-1 packages that omit the field are treated as requiring revision 1 with no upper limit. In `activate`, a process module can read `context.hostApiVersion ?? 1` to choose between optional features on hosts that can load its manifest.
+`min` and optional `max` are inclusive positive integers. Add `max` only for a known incompatibility. Inside `activate`, use `context.hostApiVersion ?? 1` to select optional features.
 
-Check a package intended for older OVD releases with their manifest parser. Older strict parsers can reject a newly declared manifest field. The revision is independent of the app release and the module's own version. [Publishing compatible modules](docs/module-repositories.md#catalog-format)
+Test the manifest with the oldest supported host. A strict parser can reject new fields before `activate` runs. See the [catalog format](docs/module-repositories.md#catalog-format) for publishing compatible packages.
 
 ### Settings proposals from Chat
 
@@ -135,7 +152,7 @@ Implement every manifest tool exactly once. Interface actions and the assistant 
 
 Process activation is lazy: approval makes contributions discoverable, and the first backend invocation starts the process. Do not assume `activate` runs at app startup or when a window merely opens. Once started, the process can retain connections or timers until it is stopped; release them in `dispose`. There is no general process-module startup scheduler. The bundled Mail polling lifecycle belongs to its host adapter.
 
-The activation context contains `moduleId`, `dataDirectory` and `attention`; tool handlers receive `signal` and, for journalled calls, `operation`. It is not the main-process workspace API or a credential-store bridge. OVD does not forward saved provider, mail or repository credentials to modules. Design a module's own configuration and credential handling explicitly, keeping secrets out of ordinary tool arguments/results, reference snapshots and logs.
+The [activation context](electron/module-worker.ts) supplies `moduleId`, `hostApiVersion`, `dataDirectory`, [`attention`](#module-attention-indicators) and [`events`](#module-event-subscriptions). Tool handlers receive `signal` and, for journalled calls, `operation`. Modules manage their own credentials. OVD does not forward saved provider, mail or repository credentials. Keep secrets out of ordinary tool arguments and results, reference snapshots and logs.
 
 Built-in services use the shared [local credential vault](electron/credential-store.ts), initialized for the application's user profile before those services start. It deliberately avoids normal-use OS password prompts, stores its encryption key beside its encrypted file, and is weaker than OS-keychain protection. Preserve its fail-closed behavior and service/account namespaces. Do not add implicit legacy OS reads, credentials in diagnostics, or a generic secret-reading Assistant capability. [Credential storage](docs/getting-started.md#credential-storage) describes update and backup behavior.
 
@@ -205,7 +222,18 @@ exports.activate = async ({ moduleId, dataDirectory, attention }) => ({
 
 Declare these example tools in the manifest like any other module function. The publisher is bound to the approved process's identity; modules cannot name another module. Keys contain 1–80 ASCII letters/digits or `._:-` and start with a letter/digit. Messages are ordinary single-line text of at most 160 characters; do not include bodies, credentials or other sensitive content. The host retains at most eight hints per module and 100 overall, in session memory.
 
-A dot appears on the module's primary OVD-Bar icon and contributed Settings categories. It breathes for ten seconds, then stays static; reduced-motion preferences disable the animation. Opening the relevant module/category acknowledges the hints captured for that visit. Newer publications remain visible, including updates to the same key, and updating an outstanding hint does not continually restart its animation. Explicit clearing removes only that module's key. Disable/failure removes its hints and ignores stale process messages. When a module has no OVD-Bar entry, the **…** button carries its dot and the menu names the source. Opening the menu leaves those hints pending. The collapsed bar summarizes notices from all modules.
+The OVD-Bar dot pulses for ten seconds, then stays static. Reduced motion disables the animation. The **…** menu identifies sources without a visible icon, and the collapsed bar summarizes notices across modules. Opening the menu leaves notices pending.
+
+| `acknowledgeOn` | When the host clears the notice |
+| --- | --- |
+| Omitted | On launch from the OVD-Bar or a visit to a contributed Settings category. |
+| `open` | On launch from the OVD-Bar. |
+| `settings` | On a visit to the module’s Settings category. |
+| `explicit` | Only when cleared or explicitly acknowledged. |
+
+Settings shows a dot only for notices it can acknowledge. Visits acknowledge captured IDs, so a newer publication under the same key survives. Updating an outstanding notice does not restart its animation. Disabling a module or losing its process clears its notices and invalidates late publications.
+
+Use separate keys for independent resources. Mail uses `explicit` and acknowledges one account’s notice after showing its refreshed inbox. Opening account settings preserves inbox notices. Omit `acknowledgeOn` for compatibility with v0.1.16, whose strict notice schema rejects the field.
 
 The Assistant discovers `modules.attention` and `modules.acknowledge_attention` lazily to inspect or acknowledge the same state. Hints grant no permissions, execute no actions and are not automatically copied into provider context. See [attention types](shared/module-attention.ts) and the [host](electron/module-host.ts).
 
@@ -262,7 +290,7 @@ The [process runtime](electron/module-runtime.ts) currently enforces these bound
 
 These process-module boundaries are distinct from the configurable [agent execution budgets](shared/agent-settings.ts). Do not treat a timed-out external write as a confirmed failure that is safe to repeat.
 
-API version **1** is the current contract. Catalogs and manifests validate that API version; they do not negotiate a minimum OVD app version, an OS/CPU-specific package, or dependencies between modules. Record the required OVD release in your module's documentation and exercise it on the platforms you claim to support. Native dependencies need particular care because packages are not rebuilt for the user's Electron version or architecture. See [repository publishing](docs/module-repositories.md#publish-a-module) for the versioned package layout and update rules.
+Declare a [host API range](#host-api-compatibility) for required features. Catalogs do not select by app release, OS or CPU, resolve dependencies between modules or rebuild native code. Document the required OVD release and verify the prebuilt package on each supported platform. See [repository publishing](docs/module-repositories.md#publish-a-module) for layout and update rules.
 
 ### Discovery and context budgets
 

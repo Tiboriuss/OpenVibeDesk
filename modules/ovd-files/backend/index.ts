@@ -134,6 +134,11 @@ export function createFilesModule(host: FilesModuleHost) {
     activate() { active = true; },
     deactivate() { active = false; service.clearTransientState(); },
     knowsPath(canonical: string) { return active && service.knowsPath(canonical); },
+    pathForReference(source: ModuleReferenceInput, context: CapabilityContext) {
+      assertActive(context);
+      if (source.moduleId !== 'ovd-files' || source.type !== 'file') throw new Error('Expected a local file.');
+      return service.pathForId(fileIdSchema.parse(source.id), context.signal);
+    },
     getCacheStats() { return service.getCacheStats(); },
     registerCapabilities, registerIpc, list, read, open, choose, describeDocument, readDocument, getReference, snapshotReference, operationAdapter
   };

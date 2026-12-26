@@ -2,6 +2,17 @@
 
 [Repository overview](README.md) · [Documentation](docs/README.md) · [Installer and update guide](docs/releases.md)
 
+## v0.1.17 — 26 December 2026
+
+Star a supplier’s quote, check the price on a PDF page, forward the original attachments and archive the email. Saved Chat results and [PDF citations](docs/pdf.md#availability-of-a-source) follow moves that OVD can verify.
+
+- **Mail.** Filter and count starred messages independently of read status. [Archive, move, trash or restore](docs/getting-started.md#star-and-organize-mail) up to 20 messages together on supported IMAP servers. Refining a Chat search retains the account, folder and read filters. Viewing a refreshed inbox clears its own notice.
+- **Drafts.** [Reply all](docs/getting-started.md#reply-or-forward) excludes your configured addresses and duplicate recipients. Forwarding saves copies of the original attachments unless you choose **Forward text only**. Drop files into a draft or replace missing and changed attachments in Mail or Chat. The cursor stays in place during saves. Delivery history distinguishes cancellation before SMTP from an uncertain handoff.
+- **Chat.** References stay in the conversation that requested them. Inherited references keep their saved snapshot. Explicitly selecting a file again reads its current contents. Link another conversation from the composer, search history during a reply or open AI setup without losing your question.
+- **Files, PDF and MCP.** Choose the destination draft in Files. A failed folder change keeps your current filter. Add the open PDF page to Chat. Renaming a connected MCP server preserves access to its tools.
+- **Settings.** Find named accounts, signatures, MCP servers and installed modules. Browse the same four groups in wide and narrow windows. Manage [installed modules and the catalog](docs/module-repositories.md#configure-a-source) separately.
+- **Module authors.** Choose when the host clears a [module notice](CONTRIBUTING.md#module-attention-indicators). Host API revision 5 remains current. Omit the optional `acknowledgeOn` field when targeting v0.1.16.
+
 ## v0.1.16 — 1 December 2026
 
 Open a supplier quote from a mail attachment or from Files, ask the Assistant about a price, and follow the answer's citation to the exact PDF page. The PDF reader is bundled and can be turned off in **Settings → Modules**. [Reading and referencing PDFs](docs/pdf.md)

@@ -5,7 +5,7 @@ import { simpleParser } from 'mailparser';
 import { localCredentialEntry } from '../../../electron/credential-store';
 import { z } from 'zod';
 import { documentMediaType } from '../../../shared/document-media-type';
-import type { ImapPageCursor } from '../../../shared/mail';
+import type { ImapFolder, ImapPageCursor } from '../../../shared/mail';
 import { mailTextPageRequestSchema, type MailTextPage, type MailTextPageRequest } from '../../../shared/mail-content';
 import { MailContentError, MailTextCache, SharedMailReads, spoolMailText, type MailTextSpool } from './mail-content-store';
 import { DEFAULT_MAIL_POLL_INTERVAL, mailPreferenceFields } from '../../../shared/mail-preferences';
@@ -17,10 +17,11 @@ export type MailAccountConfig = {
   senderName?: string; signature?: string; pollIntervalSeconds?: number;
 };
 export type MailAccountInput = MailAccountConfig & { password?: string };
-export type ImapFolder = { path: string; name: string; delimiter: string; specialUse?: string; selectable: boolean };
+export type { ImapFolder };
 export type ImapMessage = {
   uid: number; uidValidity: string; from: string; to: string; subject: string; date: string; receivedAt?: string;
   bodyText: string; attachments: { name: string; size: number; part: string; mediaType?: string }[]; read: boolean;
+  flagged?: boolean; canRestore?: boolean; attachmentsTruncated?: boolean; recipientsTruncated?: boolean;
   messageId?: string; inReplyTo?: string; references?: string[]; replyTo?: string; cc?: string;
   fromAddresses: string[]; replyToAddresses: string[]; toAddresses: string[]; ccAddresses: string[];
   bodyLoaded: boolean; truncated: boolean;
@@ -117,6 +118,19 @@ async function storedPassword(id: string): Promise<string> {
 }
 
 export class MailOperationError extends Error {}
+class DispatchBlocked extends Error {}
+
+/** Preserve host journal failures across the IMAP error sanitizer. */
+async function checkDispatch(client: ImapFlow, signal?: AbortSignal, beforeDispatch?: () => Promise<void>) {
+  signal?.throwIfAborted();
+  if (!client.usable) throw new MailOperationError('Die IMAP-Verbindung wurde geschlossen.');
+  if (beforeDispatch) {
+    try { await beforeDispatch(); }
+    catch (cause) { throw new DispatchBlocked('Mail dispatch blocked', { cause }); }
+    if (!client.usable) throw new MailOperationError('Die IMAP-Verbindung wurde geschlossen.');
+  }
+}
+
 function friendlyMailError(error: unknown): Error {
   if (error instanceof MailOperationError) return error;
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
@@ -161,7 +175,11 @@ export async function withImap<T>(rawConfig: MailAccountConfig, suppliedPassword
     ]);
     assertCurrent();
     return result;
-  } catch (error) { signal?.throwIfAborted(); throw friendlyMailError(error); }
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof DispatchBlocked) throw error.cause;
+    throw friendlyMailError(error);
+  }
   finally { if (abort) signal?.removeEventListener('abort', abort); if (timer) clearTimeout(timer); clients.delete(client); if (!clients.size && accountClients.get(config.id) === clients) accountClients.delete(config.id); client.close(); }
 }
 
@@ -181,10 +199,17 @@ export async function fetchInboxStatus(config: MailAccountConfig, signal?: Abort
 }
 
 export async function listImapFolders(config: MailAccountConfig): Promise<ImapFolder[]> {
-  return withImap(config, undefined, async client => (await client.list()).filter(folder => pathSchema.safeParse(folder.path).success).slice(0, 1000).map(folder => ({
-    path: folder.path, name: folder.name.slice(0, 256), delimiter: (folder.delimiter ?? '').slice(0, 10),
-    ...(folder.specialUse ? { specialUse: folder.specialUse.slice(0, 80) } : {}), selectable: !hasFlag(folder.flags, '\\Noselect')
-  })));
+  return withImap(config, undefined, async client => (await client.list()).filter(folder => pathSchema.safeParse(folder.path).success).slice(0, 1000).map<ImapFolder>(folder => {
+    // ImapFlow resolves just one winner per special use, including name guesses.
+    // Preserve duplicate server declarations so a move never chooses between them silently.
+    const declared = ['\\Trash', '\\Archive'].find(flag => hasFlag(folder.flags, flag));
+    const specialUse = declared ?? folder.specialUse?.slice(0, 80);
+    return {
+      path: folder.path, name: folder.name.slice(0, 256), delimiter: (folder.delimiter ?? '').slice(0, 10),
+      ...(specialUse ? { specialUse, specialUseSource: declared ? 'extension' : folder.specialUseSource } : {}),
+      selectable: !hasFlag(folder.flags, '\\Noselect') && !hasFlag(folder.flags, '\\NonExistent')
+    };
+  }));
 }
 
 const partSchema = z.string().max(80).regex(/^\d+(?:\.\d+)*$/);
@@ -192,15 +217,16 @@ const uidSchema = z.number().int().positive().max(0xffffffff);
 const uidValiditySchema = z.string().regex(/^\d{1,20}$/);
 type Part = { part: string; type: string; disposition: string; name: string; size: number; cid?: string };
 
-function messageParts(root: MessageStructureObject | undefined): Part[] {
+function messageParts(root: MessageStructureObject | undefined, incomplete?: () => void): Part[] {
   const result: Part[] = [];
   function visit(node: MessageStructureObject, depth: number) {
-    if (depth > 20 || result.length >= 200) return;
+    if (depth > 20 || result.length >= 200) { incomplete?.(); return; }
     const disposition = (node.disposition ?? '').toLowerCase();
     const type = (node.type ?? '').toLowerCase();
     const name = node.dispositionParameters?.filename ?? node.parameters?.name ?? '';
     const part = node.part ?? (!node.childNodes?.length ? '1' : '');
-    if (partSchema.safeParse(part).success && (disposition === 'attachment' || !!name || !node.childNodes?.length)) {
+    if (disposition === 'attachment' || !!name || !node.childNodes?.length) {
+      if (!partSchema.safeParse(part).success) { incomplete?.(); return; }
       const cid = normalizeContentId(node.id);
       result.push({ part, type, disposition, name: name.slice(0, 200), size: Math.max(0, Number(node.size) || 0), ...(cid ? { cid } : {}) });
     }
@@ -210,19 +236,25 @@ function messageParts(root: MessageStructureObject | undefined): Part[] {
   return result;
 }
 
-function attachmentParts(root: MessageStructureObject | undefined): Part[] {
-  return messageParts(root).filter(part => {
+function attachmentParts(root: MessageStructureObject | undefined, incomplete?: () => void): Part[] {
+  return messageParts(root, incomplete).filter(part => {
     if (part.disposition === 'attachment') return true;
     // Application parts can be standalone documents even with an inline disposition or without a filename.
     if (part.type.startsWith('application/')) return true;
     return !!part.name && part.disposition !== 'inline';
   });
 }
+const ADDRESS_LIMIT = 100;
+const ADDRESS_LENGTH = 320;
+const ATTACHMENT_COUNT_LIMIT = 20;
 function addresses(value: MessageAddressObject[] | undefined): string[] {
-  return (value ?? []).map(item => item.address?.trim() ?? '').filter(address => address && !/[\r\n]/.test(address)).slice(0, 100).map(address => address.slice(0, 320));
+  return (value ?? []).map(item => item.address?.trim() ?? '').filter(address => address && !/[\r\n]/.test(address)).slice(0, ADDRESS_LIMIT).map(address => address.slice(0, ADDRESS_LENGTH));
+}
+function incompleteAddresses(items: MessageAddressObject[] | undefined): boolean {
+  return !!items && (items.length > ADDRESS_LIMIT || items.some(item => !item.address?.trim() || item.address.trim().length > ADDRESS_LENGTH || /[\r\n]/.test(item.address)));
 }
 function displayAddresses(value: MessageAddressObject[] | undefined): string {
-  return (value ?? []).slice(0, 100).map(item => {
+  return (value ?? []).slice(0, ADDRESS_LIMIT).map(item => {
     const name = (item.name ?? '').replace(/[\r\n]/g, ' ').trim();
     const address = (item.address ?? '').replace(/[\r\n]/g, '').trim();
     return name && address ? `${name} <${address}>` : name || address;
@@ -257,14 +289,22 @@ export async function mapImapMetadata(rows: readonly FetchMessageObject[], uidVa
       references = (Array.isArray(rawReferences) ? rawReferences : rawReferences ? [rawReferences] : []).filter(value => typeof value === 'string' && !/[\r\n]/.test(value)).slice(-50).map(value => value.slice(0, 500));
     }
     const replyTo = displayAddresses(envelope?.replyTo), cc = displayAddresses(envelope?.cc);
+    // Bounded metadata is sufficient for a list. A forwarded draft or reply-all must know if anything is missing.
+    let incompleteParts = !row.bodyStructure;
+    const attachments = attachmentParts(row.bodyStructure, () => { incompleteParts = true; });
+    const incompleteRecipients = !envelope || [envelope.from, envelope.replyTo, envelope.to, envelope.cc].some(incompleteAddresses);
     result.push({
       uid: row.uid, uidValidity,
       from: displayAddresses(envelope?.from).slice(0, 500), to: displayAddresses(envelope?.to).slice(0, 500),
       subject: (envelope?.subject ?? '(Kein Betreff)').slice(0, 1000), date: safeDate,
       ...(receivedAt ? { receivedAt } : {}),
       bodyText: '', bodyLoaded: false,
-      attachments: attachmentParts(row.bodyStructure).slice(0, 20).map(part => ({ name: part.name || 'Anhang', size: part.size, part: part.part, mediaType: documentMediaType(part.name, part.type) })),
+      attachments: attachments.slice(0, ATTACHMENT_COUNT_LIMIT).map(part => ({ name: part.name || 'Anhang', size: part.size, part: part.part, mediaType: documentMediaType(part.name, part.type) })),
+      ...(incompleteParts || attachments.length > ATTACHMENT_COUNT_LIMIT ? { attachmentsTruncated: true } : {}),
+      ...(incompleteRecipients ? { recipientsTruncated: true } : {}),
       read: hasFlag(row.flags, '\\Seen'),
+      // Missing FLAGS cannot confirm a previous request to remove a star.
+      ...(row.flags ? { flagged: hasFlag(row.flags, '\\Flagged') } : {}),
       ...(envelope?.messageId ? { messageId: envelope.messageId.slice(0, 500) } : {}),
       ...(envelope?.inReplyTo ? { inReplyTo: envelope.inReplyTo.slice(0, 500) } : {}),
       ...(references.length ? { references } : {}), ...(replyTo ? { replyTo } : {}), ...(cc ? { cc } : {}),
@@ -536,7 +576,9 @@ async function fetchMessageBody(config: MailAccountConfig, rawPath: string, rawV
     const parts = messageParts(message.bodyStructure);
     const bodyPart = (type: string) => parts.find(part => part.type === type && part.disposition !== 'attachment' && !part.name);
     const plainPart = bodyPart('text/plain'), htmlPart = bodyPart('text/html');
-    if (!plainPart && !htmlPart) return { bodyText: 'Für diese Nachricht ist keine Textansicht verfügbar.', bodyLoaded: true, truncated: !message.bodyStructure };
+    // The reader owns its empty-state copy. Never quote a UI label in a
+    // reply or forward when the original consists solely of attachments.
+    if (!plainPart && !htmlPart) return { bodyText: '', bodyLoaded: true, truncated: !message.bodyStructure };
 
     let text = '', plainTruncated = false, plainUnsupported = false;
     if (plainPart) {
@@ -605,16 +647,121 @@ export async function downloadImapAttachment(config: MailAccountConfig, rawPath:
   }, signal);
 }
 
+function mailboxPath(path: string): string {
+  return path.toUpperCase() === 'INBOX' ? 'INBOX' : path;
+}
+
+async function writableMailbox(client: ImapFlow, path: string) {
+  const mailbox = await client.mailboxOpen(path);
+  if (mailbox.path !== mailboxPath(path) || !mailbox.uidValidity) throw new MailOperationError('Der Mailordner konnte nicht eindeutig geöffnet werden.');
+  if (mailbox.readOnly) throw new MailOperationError('Dieser Mailordner ist schreibgeschützt.');
+  return mailbox;
+}
+
+async function selectWritableMessage(client: ImapFlow, identity: ReturnType<typeof validateMessageIdentity>) {
+  const mailbox = await writableMailbox(client, identity.path);
+  if (mailbox.uidValidity.toString() !== identity.validity) throw new MailOperationError('Der Mailordner wurde geändert. Bitte aktualisieren.');
+  const message = await client.fetchOne(String(identity.uid), { uid: true, flags: true }, { uid: true });
+  if (!message || message.uid !== identity.uid) throw new MailOperationError('Die Nachricht wurde nicht gefunden.');
+  return { mailbox, message };
+}
+
 export async function setImapMessageRead(config: MailAccountConfig, rawPath: string, rawValidity: string, rawUid: number, read: boolean): Promise<void> {
   const identity = validateMessageIdentity(rawPath, rawValidity, rawUid);
   if (typeof read !== 'boolean') throw new MailOperationError('Ungültiger Nachrichtenstatus.');
   await withImap(config, undefined, async client => {
-    const mailbox = await client.mailboxOpen(identity.path);
-    if (mailbox.uidValidity.toString() !== identity.validity) throw new MailOperationError('Der Mailordner wurde geändert. Bitte aktualisieren.');
-    if (mailbox.readOnly) throw new MailOperationError('Dieser Mailordner ist schreibgeschützt.');
-    const message = await client.fetchOne(String(identity.uid), { uid: true }, { uid: true });
-    if (!message || message.uid !== identity.uid) throw new MailOperationError('Die Nachricht wurde nicht gefunden.');
+    await selectWritableMessage(client, identity);
     const success = read ? await client.messageFlagsAdd(String(identity.uid), ['\\Seen'], { uid: true }) : await client.messageFlagsRemove(String(identity.uid), ['\\Seen'], { uid: true });
     if (!success) throw new MailOperationError('Der Gelesen-Status konnte nicht geändert werden.');
   });
+}
+
+export class ImapFlagUncertainError extends MailOperationError {
+  constructor() { super('Die Markierung konnte nicht bestätigt werden. Bitte aktualisieren.'); }
+}
+
+export async function setImapMessageFlagged(
+  config: MailAccountConfig, rawPath: string, rawValidity: string, rawUid: number,
+  flagged: boolean, signal?: AbortSignal, beforeDispatch?: () => Promise<void>
+): Promise<void> {
+  const identity = validateMessageIdentity(rawPath, rawValidity, rawUid);
+  if (typeof flagged !== 'boolean') throw new MailOperationError('Ungültige Markierung.');
+  let dispatched = false;
+  try {
+    await withImap(config, undefined, async client => {
+      const { message } = await selectWritableMessage(client, identity);
+      if (!message.flags) throw new MailOperationError('Die Markierungen dieser Nachricht konnten nicht geladen werden.');
+      if (hasFlag(message.flags, '\\Flagged') === flagged) return;
+      await checkDispatch(client, signal, beforeDispatch);
+      signal?.throwIfAborted();
+      const uid = String(identity.uid);
+      dispatched = true;
+      if (flagged) await client.messageFlagsAdd(uid, ['\\Flagged'], { uid: true });
+      else await client.messageFlagsRemove(uid, ['\\Flagged'], { uid: true });
+      // A successful STORE can match no messages. Read back the flag without changing \Seen.
+      const current = await client.fetchOne(uid, { uid: true, flags: true }, { uid: true });
+      if (!current || current.uid !== identity.uid || !current.flags) throw new ImapFlagUncertainError();
+      if (hasFlag(current.flags, '\\Flagged') !== flagged) {
+        dispatched = false;
+        throw new MailOperationError('Der Server hat die Markierung nicht übernommen.');
+      }
+    }, signal);
+  } catch (error) {
+    // withImap can also exit via cancellation or timeout while a command is in flight.
+    if (dispatched) throw new ImapFlagUncertainError();
+    throw error;
+  }
+}
+
+export class ImapMoveUnsupportedError extends MailOperationError {
+  constructor() { super('Zum sicheren Verschieben muss der IMAP-Server MOVE und UIDPLUS unterstützen.'); }
+}
+
+export class ImapMoveUncertainError extends MailOperationError {
+  constructor() { super('Der Server hat das Ziel der verschobenen Nachricht nicht eindeutig bestätigt. Bitte beide Ordner prüfen.'); }
+}
+
+function supportsUidMove(client: ImapFlow): boolean {
+  // ImapFlow otherwise emulates MOVE with COPY + deletion. Both MOVE and UIDPLUS
+  // are part of an active IMAP4rev2 session, including rev2-only servers.
+  const capabilities = client.capabilities;
+  return (capabilities.has('MOVE') && capabilities.has('UIDPLUS')) || client.enabled.has('IMAP4REV2') ||
+    (capabilities.has('IMAP4rev2') && !capabilities.has('IMAP4rev1'));
+}
+
+export async function moveImapMessage(
+  config: MailAccountConfig, rawPath: string, rawValidity: string, rawUid: number,
+  destination: string, signal?: AbortSignal, expectedDestinationValidity?: string, beforeDispatch?: () => Promise<void>
+): Promise<{ uid: number; uidValidity: string }> {
+  const identity = validateMessageIdentity(rawPath, rawValidity, rawUid);
+  if (!pathSchema.safeParse(destination).success || mailboxPath(destination) === mailboxPath(identity.path)) {
+    throw new MailOperationError('Bitte einen anderen Zielordner auswählen.');
+  }
+  let dispatched = false;
+  try {
+    return await withImap(config, undefined, async client => {
+      if (!supportsUidMove(client)) throw new ImapMoveUnsupportedError();
+      const target = await writableMailbox(client, destination);
+      if (expectedDestinationValidity !== undefined && target.uidValidity.toString() !== expectedDestinationValidity) {
+        throw new MailOperationError('Der ursprüngliche Ordner wurde geändert. Bitte einen anderen Zielordner auswählen.');
+      }
+      const { mailbox } = await selectWritableMessage(client, identity);
+      if (mailbox.mailboxId && mailbox.mailboxId === target.mailboxId) throw new MailOperationError('Bitte einen anderen Zielordner auswählen.');
+      await checkDispatch(client, signal, beforeDispatch);
+      signal?.throwIfAborted();
+      if (!supportsUidMove(client)) throw new ImapMoveUnsupportedError();
+      dispatched = true;
+      const result = await client.messageMove(String(identity.uid), target.path, { uid: true });
+      // Only a one-to-one COPYUID for this exact source and destination can relocate a saved reference.
+      const uid = uidSchema.safeParse(result && result.uidMap?.get(identity.uid));
+      if (!result || result.path !== mailbox.path || result.destination !== target.path ||
+          result.uidValidity !== target.uidValidity || result.uidMap?.size !== 1 || !uid.success) {
+        throw new ImapMoveUncertainError();
+      }
+      return { uid: uid.data, uidValidity: result.uidValidity.toString() };
+    }, signal);
+  } catch (error) {
+    if (dispatched) throw new ImapMoveUncertainError();
+    throw error;
+  }
 }

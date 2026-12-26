@@ -6,6 +6,18 @@ import type { ModuleReference } from './references';
 
 export const chatSessionListRequestSchema = z.object({ query: z.string().max(200).optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(50).optional(), revision: z.string().regex(/^[a-f0-9]{24}$/).optional() }).strict();
 
+/** Prefer the current conversation and stop at the newest matching snapshot. */
+export function* referenceHistory(sessions: readonly ChatSession[], sessionId: string): Generator<ChatMessage> {
+  const active = sessions.find(session => session.id === sessionId);
+  if (active) yield* newestFirst(active);
+  for (const session of sessions) {
+    if (session.id !== sessionId) yield* newestFirst(session);
+  }
+  function* newestFirst(session: ChatSession) {
+    for (let index = session.messages.length - 1; index >= 0; index--) yield session.messages[index];
+  }
+}
+
 function copyReferences(references: ModuleReference[]): ModuleReference[] { return references.map(reference => ({ ...reference, ...(reference.metadata ? { metadata: { ...reference.metadata } } : {}) })); }
 
 export function normalizeSessions(state: WorkspaceState, locale: UiLocale = defaultUiLocale): WorkspaceState {
@@ -17,7 +29,7 @@ export function normalizeSessions(state: WorkspaceState, locale: UiLocale = defa
   const messages = Array.isArray(state.chat) ? state.chat : [];
   const createdAt = messages.find(m => m.id !== 'welcome')?.timestamp ?? new Date().toISOString();
   const first = messages.find(m => m.role === 'user');
-  const legacy: ChatSession = { id: crypto.randomUUID(), title: first?.text.trim().slice(0, 60) || chatHostText[locale].newChat, ...(!first && { placeholderTitle: true }), createdAt, updatedAt: messages.at(-1)?.timestamp ?? createdAt, historyStart: Math.min(state.ai?.historyStart ?? messages.length, messages.length), messages };
+  const legacy: ChatSession = { id: crypto.randomUUID(), title: first?.text.trim().slice(0, 60) || chatHostText[locale].newChat, ...(!first && { placeholderTitle: true }), createdAt, updatedAt: messages.at(-1)?.id === 'welcome' ? createdAt : messages.at(-1)?.timestamp ?? createdAt, historyStart: Math.min(state.ai?.historyStart ?? messages.length, messages.length), messages };
   return { ...state, sessions: [legacy], activeSessionId: legacy.id, chat: legacy.messages };
 }
 
@@ -46,7 +58,6 @@ export function forkSession(state: WorkspaceState, messageId: string, replacemen
   if (source.messages.some(m => m.status === 'streaming')) throw new Error(chatHostText[locale].streaming);
   const selectedIndex = source.messages.findIndex(m => m.id === messageId);
   if (selectedIndex < 0) throw new Error(chatHostText[locale].messageMissing);
-  const selected = source.messages[selectedIndex];
   let userIndex = selectedIndex;
   while (userIndex >= 0 && source.messages[userIndex].role !== 'user') userIndex--;
   if (userIndex < 0) throw new Error(chatHostText[locale].noUser);
@@ -74,12 +85,16 @@ export function updateSessionMessages(state: WorkspaceState, id: string, update:
   return { ...state, sessions: state.sessions.map(s => s.id === id ? next : s), chat: state.activeSessionId === id ? messages : state.chat };
 }
 
+export function canReferenceMessage(message: ChatMessage) {
+  return message.id !== 'welcome' && !!message.text.trim() && message.status !== 'failed' && message.status !== 'streaming';
+}
+
 export function snapshotSessionReference(state: WorkspaceState, id: string, currentId = state.activeSessionId, now = new Date().toISOString(), locale: UiLocale = defaultUiLocale): SessionReference {
   if (id === currentId) throw new Error(chatHostText[locale].selfReference);
   const session = state.sessions.find(s => s.id === id);
   if (!session) throw new Error(chatHostText[locale].referenceMissing);
   const messages = session.messages.filter(m => m.id !== 'welcome');
-  const readable = messages.filter(m => m.text.trim() && m.status !== 'failed' && m.status !== 'streaming');
+  const readable = messages.filter(canReferenceMessage);
   const selected = readable.slice(-40);
   const formatted = selected.map(m => `${m.role === 'user' ? chatHostText[locale].userRole : chatHostText[locale].assistantRole}: ${m.text.slice(0, 8000)}`).join('\n\n');
   const excerpt = formatted.slice(-20000);

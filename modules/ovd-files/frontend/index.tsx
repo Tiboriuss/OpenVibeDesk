@@ -1,22 +1,12 @@
-import { useEffect, useState } from 'react';
-import type { ModuleViewProps } from '../../../src/module-registry';
+import { useWorkspaceModules, type ModuleViewProps } from '../../../src/module-registry';
 import { FilesView } from './FilesView';
 
 export { FilesView } from './FilesView';
 
 export function FilesModuleView({ state, onError }: ModuleViewProps) {
-  const [mailReady, setMailReady] = useState(false);
-  useEffect(() => {
-    let active = true;
-    const refresh = () => { void window.workspace.listModules().then(modules => { if (active) setMailReady(modules.some(module => module.id === 'ovd-mail' && module.status === 'ready')); }).catch(() => { if (active) setMailReady(false); }); };
-    const unsubscribe = window.workspace.onModulesChanged(refresh);
-    refresh();
-    return () => { active = false; unsubscribe(); };
-  }, []);
-  const draft = mailReady ? state.drafts.find(item => item.id === state.activeDraftId && (!item.deliveryStatus || item.deliveryStatus === 'draft')) : undefined;
-  return <FilesView draft={draft} onAttach={async file => {
-    if (!draft) return;
-    try { await window.workspace.dispatchAction({ type: 'attach_file', draftId: draft.id, file }); }
-    catch (error) { onError(error instanceof Error ? error.message : String(error)); throw error; }
-  }} />;
+  const { modules, error } = useWorkspaceModules();
+  const mailReady = !error && modules.some(module => module.id === 'ovd-mail' && module.status === 'ready');
+  return <FilesView drafts={mailReady ? state.drafts : []} activeDraftId={state.activeDraftId}
+    onOpenDraft={id => window.workspace.setActiveDraft(id).catch(error => onError(error instanceof Error ? error.message : String(error)))}
+    onAttach={(draftId, file) => window.workspace.dispatchAction({ type: 'attach_file', draftId, file })} />;
 }

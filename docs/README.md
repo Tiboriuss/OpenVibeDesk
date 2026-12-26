@@ -1,73 +1,49 @@
-# Documentation
+# OpenVibeDesk documentation
 
-[Repository overview](../README.md)
-
-OpenVibeDesk's documentation is maintained in English. The host interface is available in English and German. English is the default. Module authors can use the [localization guide](localization.md) to support both languages.
+[Project overview](../README.md) · [Download an installer](https://github.com/Tiboriuss/OpenVibeDesk/releases) · [What changed](../CHANGELOG.md)
 
 ## Choose a starting point
 
-- **Use OVD.** [Install and set up the app](getting-started.md), [connect an AI provider](getting-started.md#connect-an-ai-provider) and [add a mail account](getting-started.md#add-a-mail-account).
-- **Connect AI:** Follow [AI providers](ai-providers.md) for Azure Foundry, OpenAI, compatible endpoints or direct ChatGPT sign-in.
-- **Dictate into Chat:** Configure [speech input](speech-input.md) separately for Live or After-recording transcription.
-- **Report a connection problem:** Enable and export a local [diagnostic report](diagnostics.md) on the affected computer.
-- **Add functionality:** [Install modules from repositories](module-repositories.md), including private company sources. The separate [OpenVibeDesk-Modules repository](https://github.com/Tiboriuss/OpenVibeDesk-Modules) publishes the downloadable catalog.
-- **Build a company integration:** Follow the [module contract](../CONTRIBUTING.md#building-modules), adapt the [Notes example](../examples/notes-module/README.md), and [publish a module package](module-repositories.md#publish-a-module).
-- **Connect an existing MCP server:** Use the [MCP guide](../modules/ovd-mcp/README.md); MCP server configuration is separate from installing an OVD module.
-- **Work on the core:** Read [Contributing](../CONTRIBUTING.md), the [architecture](architecture.md) and the [maturation plan](maturation-plan.md).
-
-## Use and develop OpenVibeDesk
-
-| Guide | What it covers |
+| What do you want to do? | Start here |
 | --- | --- |
-| [Getting started](getting-started.md) | Installers, update notifications, local startup, account setup, working in Chat and troubleshooting. |
-| [Changelog](../CHANGELOG.md) | Release history, upgrade notes and verification scope for each version. |
-| [OVD-Bar](ovd-bar.md) | Open hidden launchers and Settings, identify activity dots and adjust the bar. |
-| [PDF reader](pdf.md) | Ask about a PDF from Mail or Files and open the cited page from a saved answer. |
-| [AI providers](ai-providers.md) | OpenAI Chat Completions/Responses, Azure endpoints and deployments, compatible local services and direct ChatGPT OAuth/plan usage. |
-| [Speech input](speech-input.md) | Separate speech providers and credentials, Live or After-recording transcription, microphone controls, limits and Assistant configuration. |
-| [Diagnostics](diagnostics.md) | Switchable local provider logs, privacy boundaries, cross-computer support reports and Assistant controls. |
-| [Releases and installers](releases.md) | macOS/Windows packages without trusted publisher certificates, versioning, integrity checks, manual upgrades, and remaining validation. |
-| [Localization](localization.md) | Translate a module manifest, listen for live language changes, localize host controls and verify a package. |
-| [Contributing](../CONTRIBUTING.md) | Development, practical validation, and the contract for custom modules. |
-| [Architecture](architecture.md) | Process boundaries, persistence, assistant integration, references, and current technical limits. |
-| [Maturation plan](maturation-plan.md) | Prioritized work on existing modules, verified gaps, dependencies, current technical references and practical acceptance gates. |
-| [November product and host review](project-review-2026-11.md) | Verified UI/workflow corrections, compact-layout measurements, current primary guidance and remaining host/module priorities. |
-| [R04 performance measurements](performance-2026-11.md) | Before/after Mail cache, window IPC, Chat/Files paging and storage measurements with practical verification. |
-| [Repository working rules](../AGENTS.md) | Product principles and requirements that apply to changes. |
-| [ADR 0001: local desktop application](decisions/0001-local-desktop.md) | Why the app uses Electron and local storage without a dedicated backend server. |
+| Try OVD for the first time | [Install the app and ask about a PDF](getting-started.md#quick-start) |
+| Use your existing accounts | [Connect AI](ai-providers.md) · [Add a mailbox](getting-started.md#add-a-mail-account) · [Set up dictation](speech-input.md) |
+| Extend the workspace | [Install a module](module-repositories.md#configure-a-source) · [Connect an MCP server](../modules/ovd-mcp/README.md) |
+| Fix a problem | [Troubleshooting](getting-started.md#troubleshooting) · [Recover local data](getting-started.md#if-the-workspace-cannot-open) · [Export diagnostics](diagnostics.md) |
+| Work on the project | [Run a checkout](getting-started.md#start-from-a-checkout) · [Build a module](#modules-and-examples) · [Contribute to the host](#develop-the-host) |
 
-## Product and visual design
+## Use OpenVibeDesk
 
-| Guide | What it covers |
-| --- | --- |
-| [Desktop interaction rules](desktop-interaction.md) | Toolbars, useful copy, compact controls, keyboard focus, responsive windows and feedback in host and module views. |
-| [Chat feature review](chat-feature-review.md) | Current Markdown and search behavior, comparisons with other assistants, and priorities for source navigation, table reuse and follow-ups. |
-| [Mail design](mail-design.md) | Mail interaction requirements, assistant integration, and staged development goals. |
-| [Settings design](settings-design.md) | Categories, search, progressive disclosure, persistence, and accessibility. |
-| [Brand guide](brand.md) | Canonical logos, colors, typography, spacing, and asset reproduction. |
-| [Application screenshots](../assets/screenshots/README.md) | Module views captured with fictional data, their source version and refresh guidance. |
-| [Corporate identity PDF](../assets/brand/reference/OpenVibeDesk-CI.pdf) | Illustrated brand guidelines. |
-| [Brand package notes](../assets/brand/reference/README.txt) | Asset provenance, supplied files, and reproduction instructions. |
-
-Design guides include intended behavior that is not implemented yet. The [repository overview](../README.md#available-features) and [architecture](architecture.md) describe the current scope. Do not present a design target as a completed feature.
+- **Chat.** [Add a reference or open a saved result](getting-started.md#chat-and-references), [rephrase an answer](getting-started.md#reformulate-an-answer) or [continue an interrupted task](getting-started.md#continue-an-interrupted-task).
+- **Mail.** [Find older messages](getting-started.md#find-older-mail), [star or move a selection](getting-started.md#star-and-organize-mail) and [reply or forward attachments](getting-started.md#reply-or-forward).
+- **Files and PDF.** [Attach a file to a draft](getting-started.md#work-with-files-and-pdfs) or [ask about a page and follow a citation](pdf.md).
+- **Workspace.** [Customize the OVD-Bar](ovd-bar.md), [choose the language](getting-started.md#choose-the-interface-language) and [adjust how the Assistant works](getting-started.md#adjust-agent-execution).
+- **Maintenance.** [Update OVD](releases.md#check-for-updates-in-ovd), [update a module](module-repositories.md#installation-and-update-behavior) or [restart a stopped module](getting-started.md#restart-a-stopped-module).
 
 ## Modules and examples
 
-| Resource | What it demonstrates |
-| --- | --- |
-| [Module authoring contract](../CONTRIBUTING.md#building-modules) | Manifests, tools, UI contributions, approval, lifecycle, and resource references. |
-| [Document handoff](../CONTRIBUTING.md#document-handoff) | Supply a document from a company module or register a reader for a media type. |
-| [Module repositories](module-repositories.md) | Public/private sources, catalog browsing, installation, updates, source conflicts, package publishing and Assistant control. |
-| [Memory modules](module-memory.md) | Automatic bounded recall, sources, explicit storage, callback examples and saved request snapshots. |
-| [Module events](module-events.md) | Opt-in subscriptions, bounded publications, durable delivery, acknowledgements and background processing contracts. |
-| [Downloadable module catalog](https://github.com/Tiboriuss/OpenVibeDesk-Modules) | Separately published Notes, Skill Library and Memory modules, their source and package documentation. |
-| [Notes module example](../examples/notes-module/README.md) | A standalone process module with its own HTML interface and settings. |
-| [MCP module](../modules/ovd-mcp/README.md) | Server setup, browser OAuth, supported protocol revisions, and reviewing changed tool definitions. |
-| [MCP server example](../examples/mcp-server/README.md) | A local server for exercising the MCP integration. |
-| [Built-in module sources](../modules/) | The required assistant and optional Mail, Files, PDF and MCP implementations. |
+An **OVD module** can provide windows, settings and tools. Add a public or private [repository](module-repositories.md) to browse packages. The [public catalog](https://github.com/Tiboriuss/OpenVibeDesk-Modules) includes Notes, Skill Library and Memory. An **MCP server** provides tools through the bundled MCP module. For an existing server, follow the [connection guide](../modules/ovd-mcp/README.md) or try the [local server example](../examples/mcp-server/README.md).
 
-The app repository defines the host and module contract. A module repository publishes prebuilt packages for that host; it is not another OVD installation. Approved modules register their contributions with the same host, and the Assistant discovers their tools only when needed. See [module architecture](architecture.md#module-startup-and-context-budgets) for the implementation.
+1. Start with the [Notes example](../examples/notes-module/README.md) and [module contract](../CONTRIBUTING.md#building-modules). The [built-in modules](../modules/) show how the host uses the same concepts.
+2. Choose the [contributions](../CONTRIBUTING.md#module-authoring-guide) your module needs. See [document handoff](../CONTRIBUTING.md#document-handoff), [memory retrieval](module-memory.md), [event subscriptions](module-events.md) and [activity indicators](../CONTRIBUTING.md#module-attention-indicators).
+3. [Localize the interface](localization.md), then [publish a prebuilt package](module-repositories.md#publish-a-module) in a public or private catalog.
+
+## Develop the host
+
+- [Contributing](../CONTRIBUTING.md) and [working rules](../AGENTS.md) cover setup, review and practical checks.
+- [Architecture](architecture.md) covers processes, persistence, [module discovery](architecture.md#module-startup-and-context-budgets) and Assistant behavior. [Decision 0001](decisions/0001-local-desktop.md) explains why OVD runs locally.
+- [Releases and installers](releases.md#publish-a-release) covers publishing, checking packages and validating upgrades.
+
+## Product and visual design
+
+Use the [desktop interaction rules](desktop-interaction.md) across the host and modules. For specific workflows, see [Chat](chat-feature-review.md), [Mail](mail-design.md) and [Settings](settings-design.md). These guides include design goals. Check the [user guide](getting-started.md) for what is available today.
+
+[Brand guide](brand.md) · [Illustrated identity guide](../assets/brand/reference/OpenVibeDesk-CI.pdf) · [Asset provenance](../assets/brand/reference/README.txt) · [Screenshot guide](../assets/screenshots/README.md)
+
+## Planning and evidence
+
+The [maturation plan](maturation-plan.md) tracks remaining work and release criteria. The [November 2026 product review](project-review-2026-11.md) and [performance measurements](performance-2026-11.md) record what was checked at that time.
 
 ## Keeping documentation useful
 
-Update the relevant guide when behavior changes. Keep commands, limits, source links, and current implementation claims aligned with the code. Use relative links between repository documents, update heading anchors after renaming sections, and link new guides from this index. Preserve code identifiers and actual interface labels rather than translating them into identifiers the app does not recognize.
+Describe everyday steps in the user guide, implementation details in the architecture or module contract, and open work in the plan. Link to the relevant section from other pages. Keep interface labels, commands, limits and relative links in sync with the app.

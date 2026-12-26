@@ -2,11 +2,9 @@
 
 [Documentation](README.md) · [Getting started](getting-started.md#install-or-update-the-app) · [Development](../CONTRIBUTING.md#development)
 
-Use the release page to download an installer and the changelog to see what changed. GitHub marks the current alpha releases as pre-releases. [GitHub Releases](https://github.com/Tiboriuss/OpenVibeDesk/releases) · [Changelog](../CHANGELOG.md)
+[Download an installer](https://github.com/Tiboriuss/OpenVibeDesk/releases) · [Check what changed](../CHANGELOG.md) · [Verify the download](#signing-and-operating-system-approval) · [Publish a release](#publish-a-release)
 
-The [release workflow](../.github/workflows/release.yml) builds macOS and Windows installer downloads when a GitHub release is published. It is an explicitly requested exception to the project's preference for local checks. Routine pushes and pull requests do not start this workflow.
-
-The initial release pipeline produces packages without trusted publisher certificates. Mac apps use an ad-hoc signature to seal their packaged code and resources, without an Apple Developer ID certificate or notarization. Windows installers are unsigned. Installing a newer version over the existing app is supported through the installer/application identity and stable local data path; OVD can check for installers and open their downloads from Settings.
+GitHub lists current alphas as pre-releases. Choose the installer for your platform and replace the existing app to preserve your profile. Mac apps use an ad hoc signature and lack Apple Developer ID signing and notarization. Windows installers are unsigned.
 
 ## Check for updates in OVD
 
@@ -67,6 +65,8 @@ Get-FileHash .\OpenVibeDesk-0.2.0-win-x64.exe -Algorithm SHA256
 
 ## Publish a release
 
+The [release workflow](../.github/workflows/release.yml) starts when a release is published. Routine pushes and pull requests do not start installer builds.
+
 Keep **Enable release immutability** disabled in the repository settings for this workflow. Installers are attached after the `published` event, and GitHub's immutable releases reject later asset uploads. The publisher checks this setting's effect and stops before uploading if the target release is immutable. Supporting immutable releases would require a different flow that builds and uploads to a draft before publishing it.
 
 1. Finish and push the intended source commit, including the release workflow.
@@ -108,12 +108,24 @@ For an Intel package, use `--arch x64`. Also download the finished release throu
 
 ## Upgrade validation
 
-For v0.1.16, an isolated Apple Silicon app bundle opened a page link from a saved chat and displayed the expected text on the second page of the original PDF. Separate macOS Electron runs used two identically named documents from Files and Mail. After restart each link reopened its own page, and replacing the source file caused its old link to report that it was unavailable. The [PDF guide](pdf.md) covers source availability and reader limits.
+Use an isolated profile and synthetic credentials. Keep normal mailboxes and personal data out of these checks.
 
-On 26 November 2026 an Apple Silicon Mac ran the published v0.1.13 app and then a local v0.1.14 development package using the same isolated profile. After replacing the app, it reopened with the saved settings, chat, unsent draft, module data and readable test credentials. The development package passed the resource-seal and architecture checks. This check exercised an app replacement on Apple Silicon. The GitHub workflow records the build and integrity results for the distributed installers.
+1. Install the earlier version. Create identifiable settings, a chat, an unsent draft, module data and a test credential.
+2. Quit normally, respecting any ongoing send. Install the newer version over the old one.
+3. Check the displayed version, reopen the saved data and verify the credential is readable. Also try a clean installation for that architecture.
 
-For the v0.1.9 source on **11 November 2026**, the corrected Mac fixture passed with an isolated Apple Silicon package: launch and save through the real UI, then replacement with a temporary higher-version 0.1.10 package from the same source. Settings, chat identity, draft content, module data and local credentials survived. The ARM resource seal and all 14 nested Mach-O binaries also passed verification. That temporary higher version was not released. This is local replacement evidence, not a browser Gatekeeper test, physical Intel/Windows validation or proof of every historical profile migration.
+### What the workflow checks
 
-A release check should install one version with a synthetic profile, create recognisable settings/chat/draft/module data and a synthetic local credential, quit the app, then install a newer version over it. Verify that the visible version changes, the app still opens, the data is retained, and the local credential remains readable. Also check the installer from a fresh account/profile and the relevant architecture.
+- **macOS.** The check redirects application data before the main entry runs. It creates a chat and draft through the packaged window API, saves a test credential in the main process, replaces the app bundle and checks restoration. Browser quarantine and legacy OS credential migration require separate checks.
+- **Windows.** The installer check compares profile file hashes, including the vault and key, and reads the synthetic credential after upgrading. Interactive use of the Windows app requires a separate Windows session.
 
-Use isolated profiles and synthetic credentials; never validate upgrades by modifying a normal mailbox or personal data. Preserve ongoing-send safeguards when quitting. The Mac check uses the actual packaged renderer and local credential service, creates a chat and unsent draft through the window API, saves a synthetic credential in the main process, then confirms their restoration after replacing the application bundle. It redirects application data before the app main entry executes and does not read a normal user profile. This does not import or validate legacy OS credentials. The Windows installer check retains profile file hashes, including the vault/key, and reads the synthetic credential afterwards; it does not launch the Windows app to validate all runtime flows. Windows installation and runtime checks require Windows; a cross-built EXE or a successful macOS package is not equivalent evidence. Current practical results should be recorded with each release rather than inferred from the workflow configuration.
+### Recorded checks
+
+Keep local evidence separate from the workflow results attached to each release.
+
+| Version | Scope |
+| --- | --- |
+| v0.1.17 | Local build, existing tests and macOS Electron workflows with fictional data. Live mail and manual upgrades on both platforms remain open. |
+| v0.1.16 | An isolated Apple silicon app reopened a [PDF page](pdf.md) from saved Chat. Separate macOS runs distinguished same-named sources in Files and Mail after restart and detected replacement of a source file. |
+| v0.1.13 to local v0.1.14 | On 26 November 2026, replacing the published Apple silicon app preserved settings, a chat, an unsent draft, module data and a test credential. The local package passed resource and architecture checks. |
+| v0.1.9 source | On 11 November 2026, an Apple silicon replacement with a temporary higher version preserved the same profile data. The resource seal and all 14 nested binaries passed verification. Both packages used the same source. |

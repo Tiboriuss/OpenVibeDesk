@@ -1,15 +1,16 @@
+import { MailMoveHistory } from './mail-moves';
+import { createMailOrganizer } from './mail-organizer';
 import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { promises as fs } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import path from 'node:path';
-import addressParser from 'nodemailer/lib/addressparser';
+import { composeDraft, fullForwardText } from './draft-composition';
+import { copyForwardAttachments, discardForwardAttachments, draftAttachmentIssues, MAX_DRAFT_ATTACHMENT_BYTES, pruneForwardAttachments } from './draft-attachments';
 import type { SettingsPreparation } from '../../../shared/settings';
 import type { UiLocale } from '../../../shared/locale';
 import type { MailSuggestionKind } from '../settings-suggestions';
-import { documentMediaType } from '../../../shared/document-media-type';
-import { mailAttachmentSource } from '../document';
-import { AttachmentLocators } from './attachment-locators';
+import { attachmentMetadata, createMailAttachments } from './mail-attachments';
 import { DraftPersistence } from './draft-persistence';
 import { listDraftContent, readDraftContent } from './draft-content';
 import { defaultMailDisplay, mailDisplayPatchSchema, type MailDisplayPatch, type MailDisplayResult } from '../../../shared/mail-display';
@@ -18,29 +19,31 @@ import { OutgoingStore } from './outgoing-store';
 import { fileSentMessage } from './sent-service';
 import { applyUiAction, type UiAction } from '../../../shared/actions';
 import type { Draft, EmailReference, EmailReferenceSummary, Folder, Mail, MailViewContext, WindowKind, WorkspaceState } from '../../../shared/model';
-import type { ImapMessage, MailPreview, MailSendResult, SentCopyState, SentCopyResult } from '../../../shared/mail';
+import { mailMessageMetadata, type ImapMessage, type MailPreview, type MailSendResult, type SentCopyState, type SentCopyResult } from '../../../shared/mail';
 import type { WorkspaceCapabilityRegistry, CapabilityContext } from '../../../electron/workspace-capabilities';
 import { mailCapabilitySchemas, mailCapabilityDefinitions, type MailCapabilityArgs } from './capabilities';
-import { validateMailAccount, testImapConnection, saveMailPassword, readMailPassword, deleteMailPassword, listImapFolders, fetchImapMessages, fetchImapMessageBody, fetchImapMessagePreviews, downloadImapAttachment, setImapMessageRead, imapConnectionIdentity, invalidateMailAccountConnections, resumeMailAccountConnections, type MailAccountConfig } from './mail-service';
+import {
+  validateMailAccount, testImapConnection, saveMailPassword, readMailPassword, deleteMailPassword,
+  listImapFolders, fetchInboxStatus, fetchImapMessages, fetchImapMessageBody, fetchImapMessagePreviews,
+  fetchImapMessageMetadata, fetchImapMessageTextPage, setImapMessageRead, clearMailContentCache,
+  imapConnectionIdentity, invalidateMailAccountConnections, resumeMailAccountConnections, type MailAccountConfig
+} from './mail-service';
 import { initializeMailAccounts, getMailAccounts, addMailAccount, updateMailAccount, removeMailAccount } from './mail-store';
 import { validateSmtpSettings, testSmtpConnection, saveSmtpPassword, readSmtpPassword, deleteSmtpPassword, prepareSmtpMail, sendPreparedSmtpMail, type SmtpSettings } from './smtp-service';
 import { initializeSmtpSettings, getSmtpSettings, listSmtpSettings, writeSmtpSettings } from './smtp-store';
 import { createMailQueryHost } from './mail-query-host';
 import { clearMailQueryOrders } from './mail-query-service';
 import { MailPolling } from './mail-polling';
-import { draftTextWithSignature, mailPreferences, mailPreferencesSchema } from '../../../shared/mail-preferences';
-import { fetchInboxStatus } from './mail-service';
+import { mailPreferences, mailPreferencesSchema } from '../../../shared/mail-preferences';
 import { createMailOperationAdapter } from './mail-operation-adapter';
 import { mailSourceLocatorSchema, type MailSourceLocator } from '../../../shared/mail-source';
 import { mailTextPageRequestSchema } from '../../../shared/mail-content';
-import { clearMailContentCache, fetchImapMessageMetadata, fetchImapMessageTextPage } from './mail-service';
 import { MailBodyCache } from './mail-body-cache';
 import { mailReaderLinks } from './mail-reader-links';
-import { mailMessageMetadata } from '../../../shared/mail';
 
 export type MailOperationContext = CapabilityContext & { primaryEmailId?: string };
 type OperationContext = MailOperationContext;
-type LiveMail = { accountId: string; folder: string; message: ImapMessage; epoch: number; htmlAvailable?: boolean; htmlTruncated?: boolean };
+export type LiveMail = { accountId: string; folder: string; message: ImapMessage; epoch: number; htmlAvailable?: boolean; htmlTruncated?: boolean };
 type AccountSnapshot = { account: MailAccountConfig; epoch: number };
 const readerText = {
   en: {
@@ -83,17 +86,16 @@ export interface MailModuleHost {
   verifySender(event: Electron.IpcMainInvokeEvent): void;
   boundedEmailReference(mail: Pick<Mail, 'id' | 'from' | 'to' | 'subject' | 'date' | 'bodyText' | 'attachments' | 'accountName'> & Partial<EmailReference>, truncated?: boolean): EmailReference;
   savedEmailReference(id: string, sessionId?: string): EmailReference | undefined;
-  snapshotEmailReference(id: unknown, sessionId: string, signal: AbortSignal): Promise<EmailReference>;
   emailReferenceSummary(id: unknown): EmailReferenceSummary;
   selectedLocalFiles: ReadonlySet<string>;
   isKnownLocalFile?(path: string): boolean;
-  publishAttention?(notice: { key: string; message: string }): void;
+  publishAttention?(notice: import('../../../shared/module-attention').ModuleAttentionInput): void;
   clearAttention?(key: string): void;
 }
 
 /** Optional trusted Mail adapter. Nothing is loaded or registered before the host activates it. */
 export function createMailModule(host: MailModuleHost) {
-  const { getState, commit, saveState, panels, openPanel, dispatchAction, prepareSettings, confirmCapability, operationOwner, uiOperationContext, verifyPanel, verifySender, boundedEmailReference, savedEmailReference, snapshotEmailReference, emailReferenceSummary, selectedLocalFiles } = host;
+  const { getState, commit, saveState, panels, openPanel, dispatchAction, prepareSettings, confirmCapability, operationOwner, uiOperationContext, verifyPanel, verifySender, boundedEmailReference, savedEmailReference, emailReferenceSummary, selectedLocalFiles } = host;
   const draftPersistence = new DraftPersistence({ getState, saveState, publish: status => {
     for (const win of panels.values()) if (!win.isDestroyed()) win.webContents.send('mail:draft:save-state', status);
   } });
@@ -101,10 +103,47 @@ export function createMailModule(host: MailModuleHost) {
   let mailAccountsUnavailable = false;
   let smtpSettingsUnavailable = false;
   const sendingDrafts = new Set<string>();
+  let preparingDrafts = 0;
   const filingDrafts = new Map<string, Promise<SentCopyResult>>();
-  const outgoing = new OutgoingStore(path.join(app.getPath('userData'), 'module-data', 'ovd-mail', 'outgoing'));
+  const moduleData = path.join(app.getPath('userData'), 'module-data', 'ovd-mail');
+  const outgoing = new OutgoingStore(path.join(moduleData, 'outgoing'));
   const liveMail = new Map<string, LiveMail>();
-  const attachmentLocators = new AttachmentLocators(path.join(app.getPath('userData'), 'module-data', 'ovd-mail', 'document-locators'));
+  const moves = new MailMoveHistory(path.join(moduleData, 'moves'), identifySource);
+  const organizer = createMailOrganizer({
+    history: moves, getLocale: () => host.getLocale(), confirmCapability,
+    account: mailAccount, folders: loadMailFolders, ensureMail: ensureMailCached,
+    locator: mailLocator, assertCurrent: assertCachedCurrent,
+    flagged: (id, flagged) => {
+      const current = liveMail.get(id);
+      if (current) {
+        current.message = { ...current.message, flagged };
+        notifyMailWindow('mail:message-changed', current.message);
+      }
+    },
+    moved: id => {
+      liveMail.delete(id);
+      recentSources.delete(id);
+      bodyCache.delete(id);
+      if (activeMailView?.messageId === id) {
+        activeMailView = { accountId: activeMailView.accountId, folder: activeMailView.folder };
+        bodyCache.pin();
+      }
+    },
+    publish: result => {
+      if (result.items.some(item => item.status === 'completed' || item.status === 'uncertain')) clearMailQueryOrders();
+      notifyMailWindow('mail:organized', result);
+    }
+  });
+  function notifyMailWindow(channel: string, value: unknown) {
+    const win = panels.get('mail');
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, value);
+  }
+  const draftFiles = path.join(moduleData, 'draft-files');
+  const { listAttachments, describeDocument, readDocument, saveMailAttachment, download: downloadAttachment } = createMailAttachments({
+    locatorDirectory: path.join(moduleData, 'document-locators'),
+    getLocale: () => host.getLocale(), operationOwner, mailAccount, mailLocator, cachedMail, assertCachedCurrent,
+    ensureMail: (id, context, fallback) => ensureMailCached(id, context, liveMail.has(id) ? undefined : fallback)
+  });
   // Keep only source identity after a result's heavier metadata is evicted.
   // Saved references carry their own locator across app restarts.
   const recentSources = new Map<string, MailSourceLocator>();
@@ -126,9 +165,7 @@ export function createMailModule(host: MailModuleHost) {
     accounts: () => mailAccountsUnavailable ? [] : getMailAccounts(),
     check: (account, signal) => fetchInboxStatus(account, signal),
     changed: account => {
-      host.publishAttention?.({ key: `inbox-${account.id}`, message: `Neue Nachrichten in ${account.name}` });
-      const window = panels.get('mail');
-      if (window && !window.isDestroyed()) window.webContents.send('mail:inbox-changed', { accountId: account.id });
+      host.publishAttention?.({ acknowledgeOn: 'explicit', key: `inbox-${account.id}`, message: `Neue Nachrichten in ${account.name}` });
     }
   });
   async function presentQuery(result: import('../../../shared/mail-query').MailQueryResult, request: import('../../../shared/mail-query').MailQueryRequest) {
@@ -173,6 +210,7 @@ function invalidateAccountCache(id: string): void {
 }
 function ensureAccountCanChange(id: string): void {
   ensureAccountIdle(id);
+  if (organizer.isBusy()) throw new Error(host.getLocale() === 'de' ? 'Bitte die Mailaktion abwarten.' : 'Wait for the mail operation to finish.');
   if ((smtpOperations.get(id) ?? 0) || getState().drafts.some(draft => draft.accountId === id && (sendingDrafts.has(draft.id) || filingDrafts.has(draft.id)))) throw new Error('Für dieses Konto läuft noch ein Versand- oder Verbindungsvorgang. Bitte warte auf dessen Abschluss.');
 }
 function effectiveSmtp(config: SmtpSettings): SmtpSettings {
@@ -255,25 +293,24 @@ function externalMail(entry: { accountId: string; folder: string; message: ImapM
   const source = mailLocator(entry);
   return { source, id: m.id, folder: 'Inbox', threadId: m.id, from: m.from, to: m.to, subject: m.subject,
     date: m.date, bodyText: m.bodyText, attachments: m.attachments.map(({ name, size }) => ({ name, size })),
-    read: m.read, bodyLoaded: m.bodyLoaded, accountName: mailAccount(entry.accountId).name, externalFolder: entry.folder, accountId: entry.accountId, fromAddresses: m.fromAddresses, replyToAddresses: m.replyToAddresses, messageId: m.messageId, references: m.references };
+    read: m.read, flagged: m.flagged, bodyLoaded: m.bodyLoaded, accountName: mailAccount(entry.accountId).name, externalFolder: entry.folder, accountId: entry.accountId, fromAddresses: m.fromAddresses, replyToAddresses: m.replyToAddresses, messageId: m.messageId, references: m.references };
 }
-async function readSmtpSettings(context: OperationContext) {
-
-    ensureMailAccountsAvailable(); ensureSmtpSettingsAvailable();
-    const validIds = new Set(getMailAccounts().map(account => account.id));
-    const configs = listSmtpSettings().filter(config => validIds.has(config.accountId));
-    return Promise.all(configs.map(async config => ({ ...effectiveSmtp(config), hasPassword: !!(await readSmtpPassword(config.accountId)) })));
+async function readSmtpSettings() {
+  ensureMailAccountsAvailable(); ensureSmtpSettingsAvailable();
+  const validIds = new Set(getMailAccounts().map(account => account.id));
+  const configs = listSmtpSettings().filter(config => validIds.has(config.accountId));
+  return Promise.all(configs.map(async config => ({ ...effectiveSmtp(config), hasPassword: !!(await readSmtpPassword(config.accountId)) })));
 }
-async function checkSmtpSettings(input: unknown, context: OperationContext) {
-     ensureSmtpSettingsAvailable();
-    const { config, password } = smtpInput(input);
-    await withSmtpOperation(config, effective => testSmtpConnection(effective, password));
+async function checkSmtpSettings(input: unknown) {
+  ensureSmtpSettingsAvailable();
+  const { config, password } = smtpInput(input);
+  await withSmtpOperation(config, effective => testSmtpConnection(effective, password));
 }
-async function saveSmtpSettings(input: unknown, context: OperationContext) {
-     ensureSmtpSettingsAvailable();
-    const { config, password } = smtpInput(input);
-    if (getState().drafts.some(draft => draft.accountId === config.accountId && (sendingDrafts.has(draft.id) || filingDrafts.has(draft.id)))) throw new Error('Für dieses Konto läuft noch ein Versand. Bitte warte auf dessen Abschluss.');
-    return withSmtpOperation(config, async effective => {
+async function saveSmtpSettings(input: unknown) {
+  ensureSmtpSettingsAvailable();
+  const { config, password } = smtpInput(input);
+  if (getState().drafts.some(draft => draft.accountId === config.accountId && (sendingDrafts.has(draft.id) || filingDrafts.has(draft.id)))) throw new Error('Für dieses Konto läuft noch ein Versand. Bitte warte auf dessen Abschluss.');
+  return withSmtpOperation(config, async effective => {
     await testSmtpConnection(effective, password);
     const oldPassword = password ? await readSmtpPassword(config.accountId) : null;
     if (password) await saveSmtpPassword(config.accountId, password);
@@ -286,7 +323,7 @@ async function saveSmtpSettings(input: unknown, context: OperationContext) {
       throw new Error('Die SMTP-Einstellungen konnten nicht gespeichert werden.');
     }
     notifyMailAccountsChanged();
-    });
+  });
 }
 function sendResult(draftId: string, status: MailSendResult['status'], deliveryStatus: MailSendResult['deliveryStatus'], details: Partial<Omit<MailSendResult, 'draftId' | 'status' | 'outcome' | 'ok' | 'sent' | 'deliveryStatus'>> = {}): MailSendResult {
   return { draftId, status, outcome: status === 'sent' ? 'completed' : status, ok: status === 'sent', sent: status === 'sent', deliveryStatus, ...details };
@@ -309,7 +346,7 @@ async function sendDraft(draftId: unknown, context: OperationContext): Promise<M
   const draft = structuredClone(original), draftVersion = JSON.stringify(original);
   const setStatus = (patch: Partial<Draft>) => commit({ ...getState(), drafts: getState().drafts.map(item => item.id === draftId ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item) });
   const failed = (message: string): MailSendResult => {
-    setStatus({ deliveryStatus: 'draft', deliveryError: message });
+    setStatus({ deliveryStatus: 'draft', deliveryError: message, sentCopy: undefined });
     return sendResult(draftId, 'failed', 'draft', { error: message });
   };
   let account: MailAccountConfig, config: SmtpSettings;
@@ -322,6 +359,9 @@ async function sendDraft(draftId: unknown, context: OperationContext): Promise<M
     if (!saved) throw new Error('Bitte zuerst SMTP für dieses Konto in den E-Mail-Einstellungen einrichten.');
     config = effectiveSmtp(saved);
     const confirmed = await confirmCapability(context, 'Diese E-Mail jetzt senden?', [`Von: ${senderAddress(account)}`, `An: ${draft.to || '(keine direkten Empfänger)'}`, `CC: ${draft.cc || '–'}`, `BCC: ${draft.bcc || '–'}`, `Betreff: ${draft.subject || '(Kein Betreff)'}`, `Anhänge: ${draft.attachments.length ? draft.attachments.map(file => file.name).join(', ') : 'keine'}`].join('\n'));
+    // Validation may await file information. Check the draft, account and
+    // duplicate guard afterwards, with no further wait before taking the lock.
+    if (confirmed) await context.validateOperation?.();
     context.signal.throwIfAborted();
     const current = getState().drafts.find(item => item.id === draftId);
     if (current) { const existing = existingSendResult(current); if (existing) return existing; }
@@ -337,38 +377,33 @@ async function sendDraft(draftId: unknown, context: OperationContext): Promise<M
     if (context.signal.aborted) return sendResult(draftId, 'cancelled', 'draft', { cancelled: true, message: 'Der Versand wurde vor der Übergabe an den SMTP-Server gestoppt.' });
     return failed(safeSendMessage(error));
   }
-  // Recheck the frozen draft/account binding after the confirmation wait and
-  // before changing delivery state or preparing an SMTP submission.
-  try { await context.validateOperation?.(); context.signal.throwIfAborted(); }
-  catch (error) {
-    if (context.signal.aborted) return sendResult(draftId, 'cancelled', 'draft', { cancelled: true, message: 'Der Versand wurde vor der Übergabe an den SMTP-Server gestoppt.' });
-    throw error;
-  }
   sendingDrafts.add(draftId);
   try {
     setStatus({ deliveryStatus: 'sending', deliveryError: undefined, rejectedRecipients: undefined, sentCopy: undefined });
     try { await saveState(getState()); }
     catch { return { ...failed('Der Versand wurde nicht begonnen, weil der Entwurf nicht gespeichert werden konnte.'), persisted: false }; }
-    if (context.signal.aborted) {
-      setStatus({ deliveryStatus: 'draft', deliveryError: undefined });
-      let persisted = true;
-      try { await saveState(getState()); } catch { persisted = false; }
-      return sendResult(draftId, 'cancelled', 'draft', { cancelled: true, message: 'Der Versand wurde vor der Übergabe an den SMTP-Server gestoppt.', persisted });
-    }
     let result: Awaited<ReturnType<typeof sendPreparedSmtpMail>>;
     try {
-      const prepared = await prepareSmtpMail({ from: senderAddress(account), to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.body, attachments: draft.attachments.map(file => ({ path: file.path, name: file.name })), inReplyTo: draft.inReplyTo, references: draft.references });
+      context.signal.throwIfAborted();
+      const prepared = await prepareSmtpMail({ from: senderAddress(account), to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.body, attachments: draft.attachments.map(({ path, name, size, forwarded }) => ({ path, name, size, sha256: forwarded?.sha256 })), inReplyTo: draft.inReplyTo, references: draft.references });
+      context.signal.throwIfAborted();
       await outgoing.save(draft.id, prepared, outgoingIdentity(account));
       setStatus({ sentCopy: { status: 'pending', messageId: prepared.messageId } });
       await draftPersistence.save(draft.id);
-      if (context.signal.aborted) {
-        setStatus({ deliveryStatus: 'draft', sentCopy: undefined });
-        await draftPersistence.save(draft.id);
-        return sendResult(draftId, 'cancelled', 'draft', { cancelled: true, message: 'Der Versand wurde vor der Übergabe an den SMTP-Server gestoppt.' });
-      }
-      result = await sendPreparedSmtpMail(config, prepared);
+      result = await sendPreparedSmtpMail(config, prepared, async () => {
+        // Only SMTP handoff can deliver mail. Until this point preparation,
+        // credential lookup and cancellation have no external effect.
+        context.signal.throwIfAborted();
+        await context.beforeDispatch?.();
+      });
     } catch (error) {
-      const outcome = failed(safeSendMessage(error));
+      // The SMTP service returns an explicit result for every submission,
+      // including unknown acceptance. Only pre-submission failures throw.
+      await outgoing.remove(draft.id).catch(() => {});
+      const outcome = context.signal.aborted
+        ? sendResult(draftId, 'cancelled', 'draft', { cancelled: true, message: 'Der Versand wurde vor der Übergabe an den SMTP-Server gestoppt.' })
+        : failed(safeSendMessage(error));
+      if (outcome.cancelled) setStatus({ deliveryStatus: 'draft', sentCopy: undefined });
       try { await saveState(getState()); return { ...outcome, persisted: true }; }
       catch { return { ...outcome, persisted: false, warning: 'Der lokale Versandstatus konnte nicht gespeichert werden.' }; }
     }
@@ -601,8 +636,9 @@ function cacheMailMessages(snapshot: AccountSnapshot, folder: string, messages: 
   for (const [id, entry] of liveMail) if (entry.accountId === accountId && entry.folder === folder && entry.message.uidValidity !== uidValidity) { liveMail.delete(id); bodyCache.delete(id); }
   const result = messages.map(message => {
     const id = mailResourceId(account, folder, message);
+    if (moves.hasMoved(id)) throw new Error(host.getLocale() === 'de' ? 'Die Nachricht wurde verschoben. Bitte aktualisieren.' : 'The message moved. Refresh the list.');
     const priorEntry = liveMail.get(id), previous = priorEntry?.message;
-    const merged = mailMessageMetadata({ ...message, id, accountId, accountName: account.name, folder, display: previous?.display ?? { ...defaultMailDisplay }, ...(previous?.preview !== undefined ? { preview: previous.preview } : {}) });
+    const merged = mailMessageMetadata({ ...message, id, canRestore: moves.canRestore(id), accountId, accountName: account.name, folder, display: previous?.display ?? { ...defaultMailDisplay }, ...(previous?.preview !== undefined ? { preview: previous.preview } : {}) });
     recentSources.delete(id);
     liveMail.delete(id); liveMail.set(id, { accountId, folder, message: merged, epoch, htmlAvailable: priorEntry?.htmlAvailable, htmlTruncated: priorEntry?.htmlTruncated });
     return merged;
@@ -679,7 +715,7 @@ async function listWorkspaceMail(args: MailCapabilityArgs<'mail.list_messages'>,
     returnedCount: messages.length, requestedLimit: limit, total: page.total, totalScope: args.cursor ? 'before_cursor' : 'folder', hasMore: page.hasMore,
     ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
     resultReferences: resultReferences(messages),
-    messages: messages.map(({ id, from, to, subject, date, receivedAt, read, attachments }) => ({ id, from: from.slice(0, 240), to: to.slice(0, 240), subject: subject.slice(0, 240), date, receivedAt, read, attachmentCount: attachments.length }))
+    messages: messages.map(({ id, from, to, subject, date, receivedAt, read, flagged, canRestore, attachments }) => ({ id, from: from.slice(0, 240), to: to.slice(0, 240), subject: subject.slice(0, 240), date, receivedAt, read, flagged, canRestore, attachmentCount: attachments.length }))
   };
 }
 
@@ -688,13 +724,12 @@ function compactPreview(text: string): string {
 }
 function loadMailPreviews(rawIds: unknown, context: OperationContext): Promise<MailPreview[]> {
   const { emailIds } = mailCapabilitySchemas['mail.previews'].parse({ emailIds: rawIds });
-  // Validate every target before starting any read, including cache hits.
-  const ids = [...new Set(emailIds.map(id => resolveMailId(id, context)))];
   if (pendingPreviewRequests >= 4) return Promise.reject(new Error('Die Mailvorschau wird bereits geladen. Bitte kurz warten.'));
   pendingPreviewRequests++;
   const work = previewQueue.then(async () => {
     context.signal.throwIfAborted();
-    ids.forEach(id => resolveMailId(id, context));
+    // Validate every target before starting any read, including cache hits.
+    const ids = [...new Set(await Promise.all(emailIds.map(id => resolveMailId(id, context))))];
     const groups = new Map<string, { snapshot: AccountSnapshot; folder: string; validity: string; ids: string[] }>();
     for (const id of ids) {
       const entry = await ensureMailCached(id, context);
@@ -707,11 +742,9 @@ function loadMailPreviews(rawIds: unknown, context: OperationContext): Promise<M
     }
     for (const group of groups.values()) {
       context.signal.throwIfAborted(); assertCurrent(group.snapshot);
-      group.ids.forEach(id => resolveMailId(id, context));
       const entries = group.ids.map(id => cachedMail(id));
       const values = await fetchImapMessagePreviews(group.snapshot.account, group.folder, group.validity, entries.map(entry => entry.message.uid), context.signal);
       context.signal.throwIfAborted(); assertCurrent(group.snapshot);
-      group.ids.forEach(id => resolveMailId(id, context));
       const previews = new Map(values.map(value => [value.uid, compactPreview(value.preview)]));
       for (const entry of entries) {
         const current = cachedMail(entry.message.id);
@@ -727,15 +760,27 @@ function loadMailPreviews(rawIds: unknown, context: OperationContext): Promise<M
   return work.finally(() => { pendingPreviewRequests--; });
 }
 function connectionHash(account: MailAccountConfig): string { return createHash('sha256').update(imapConnectionIdentity(account)).digest('hex'); }
-async function ensureMailCached(id: string, context: OperationContext, savedSource?: MailSourceLocator): Promise<LiveMail> {
+function identifySource(source: MailSourceLocator) {
+  const account = mailAccount(source.accountId);
+  if (connectionHash(account) !== source.connectionHash) throw new Error(host.getLocale() === 'de'
+    ? 'Die Mailreferenz gehört zu einer anderen Kontoverbindung.' : 'This message belongs to a different account connection.');
+  return mailResourceId(account, source.folder, source);
+}
+async function ensureMailCached(originalId: string, context: OperationContext, savedSource?: MailSourceLocator): Promise<LiveMail> {
   context.signal.throwIfAborted();
-  // An explicit saved locator also checks current server identity on a cache hit.
-  if (!savedSource && liveMail.has(id)) return cachedMail(id);
-  const source = mailSourceLocatorSchema.safeParse(savedSource ?? recentSources.get(id) ?? savedEmailReference(id, context.sessionId)?.source);
-  if (!source.success) throw new Error('Für diese ältere Referenz ist nur der gespeicherte Ausschnitt verfügbar. Bitte die Mail einmal im Postfach auswählen.');
-  const snapshot = accountSnapshot(source.data.accountId), locator = source.data;
-  const expectedId = mailResourceId(snapshot.account, locator.folder, locator);
-  if (connectionHash(snapshot.account) !== locator.connectionHash || expectedId !== id) throw new Error('Die Mailreferenz gehört zu einer anderen Kontoverbindung. Der gespeicherte Ausschnitt bleibt erhalten.');
+  const id = await moves.resolve(originalId);
+  if (savedSource && identifySource(savedSource) !== originalId) throw new Error('Invalid original mail location.');
+  // A saved link must still name the same account, UID validity and UID. Only
+  // a confirmed OVD move can substitute the exact destination for that link.
+  if (!savedSource && !moves.isPending(id) && liveMail.has(id)) return cachedMail(id);
+  const saved = id === originalId ? savedSource : undefined;
+  const source = mailSourceLocatorSchema.safeParse(saved ?? recentSources.get(id) ??
+    await moves.location(id) ?? savedEmailReference(id, context.sessionId)?.source);
+  if (!source.success) throw new Error(host.getLocale() === 'de'
+    ? 'Bitte die Mail erneut im Postfach auswählen.' : 'Select this message in the mailbox again.');
+  const locator = source.data;
+  if (identifySource(locator) !== id) throw new Error('Invalid mail location.');
+  const snapshot = accountSnapshot(locator.accountId);
   const message = await fetchImapMessageMetadata(snapshot.account, locator.folder, locator.uidValidity, locator.uid, context.signal);
   context.signal.throwIfAborted(); assertCurrent(snapshot);
   cacheMailMessages(snapshot, locator.folder, [message], locator.uidValidity);
@@ -751,17 +796,17 @@ async function readMailText(id: string, input: unknown, context: OperationContex
 async function loadMailMessage(messageId: unknown, context: OperationContext) {
     if (typeof messageId !== 'string' || messageId.length > 128) throw new Error('Ungültige Mailreferenz.');
     const entry = await ensureMailCached(messageId, context);
-    const cached = bodyCache.get(messageId);
+    const cached = bodyCache.get(entry.message.id);
     if (cached) return { ...entry.message, ...cached };
     const generation = bodyCache.generation;
     const body = await fetchImapMessageBody(mailAccount(entry.accountId), entry.folder, entry.message.uidValidity, entry.message.uid, context.signal);
     context.signal.throwIfAborted(); assertCachedCurrent(entry);
-    const current = cachedMail(messageId);
+    const current = cachedMail(entry.message.id);
     current.message = { ...current.message, preview: compactPreview(body.bodyText), truncated: body.truncated };
     current.htmlAvailable = !!body.bodyHtml?.trim(); current.htmlTruncated = body.htmlTruncated;
     // A close/disable must not be undone by an already running read. Its
     // consumer still receives the result, without repopulating the cache.
-    if (bodyCache.generation === generation) bodyCache.set(messageId, body);
+    if (bodyCache.generation === generation) bodyCache.set(entry.message.id, body);
     panels.get('mail')?.webContents.send('mail:message-changed', current.message);
     return { ...current.message, ...body };
 }
@@ -837,57 +882,6 @@ async function openSourceLink(emailId: string, linkId: string, context: Operatio
   await handOffMailLink(link.url);
   return { emailId, linkId, opened: true };
 }
-async function rememberAttachmentParts(entry: LiveMail) {
-  if (entry.message.attachments.length) await attachmentLocators.remember(entry.message.id, mailLocator(entry), entry.message.attachments.map(item => item.part));
-}
-function attachmentMetadata(message: ImapMessage, limit = message.attachments.length) {
-  return message.attachments.slice(0, limit).map((attachment, index) => ({
-    index, name: attachment.name.slice(0, 120), size: attachment.size,
-    mediaType: documentMediaType(attachment.name, attachment.mediaType),
-    source: mailAttachmentSource(message.id, index)
-  }));
-}
-async function resolveAttachment(id: string, context: OperationContext) {
-  const match = /^([a-f0-9]{64}):(0|[1-9][0-9]?)$/.exec(id);
-  if (!match) throw new Error(host.getLocale() === 'de' ? 'Ungültige Anhangsreferenz.' : 'Invalid attachment reference.');
-  const [, messageId, rawIndex] = match;
-  const index = Number(rawIndex);
-  const saved = await attachmentLocators.get(messageId);
-  const entry = await ensureMailCached(messageId, context, liveMail.has(messageId) ? undefined : saved?.source);
-  const attachment = entry.message.attachments[index];
-  if (!attachment || (saved && saved.parts[index] !== attachment.part)) throw new Error(host.getLocale() === 'de' ? 'Der ursprüngliche Anhang ist nicht mehr verfügbar.' : 'The original attachment is no longer available.');
-  await rememberAttachmentParts(entry);
-  context.signal.throwIfAborted(); assertCachedCurrent(entry);
-  return { entry, attachment, title: attachment.name, mediaType: documentMediaType(attachment.name, attachment.mediaType) };
-}
-async function describeDocument(id: string, context: OperationContext) {
-  const { title, mediaType } = await resolveAttachment(id, context);
-  return { title, mediaType };
-}
-async function readDocument(id: string, context: OperationContext) {
-  const { entry, attachment, title, mediaType } = await resolveAttachment(id, context);
-  const data = await downloadImapAttachment(mailAccount(entry.accountId), entry.folder, entry.message.uidValidity, entry.message.uid, attachment.part, context.signal);
-  context.signal.throwIfAborted(); assertCachedCurrent(entry);
-  return { title, mediaType, bytes: data.content };
-}
-async function saveMailAttachment(messageId: unknown, index: unknown, context: OperationContext) {
-
-    const entry = cachedMail(messageId);
-    if (!Number.isInteger(index) || (index as number) < 0 || (index as number) >= entry.message.attachments.length) throw new Error('Anhang nicht gefunden.');
-    const attachment = entry.message.attachments[index as number];
-    const owner = operationOwner(context);
-    if (!owner) throw new Error('Mailfenster nicht gefunden.');
-    const suggested = path.basename(attachment.name.replace(/[\\/\x00-\x1f\x7f]/g, '_')).slice(0, 180) || 'Anhang';
-    const choice = await dialog.showSaveDialog(owner, { title: 'Anhang speichern', defaultPath: suggested });
-    context.signal.throwIfAborted();
-    if (choice.canceled || !choice.filePath) return false;
-    assertCachedCurrent(entry);
-    const data = await downloadImapAttachment(mailAccount(entry.accountId), entry.folder, entry.message.uidValidity, entry.message.uid, attachment.part);
-    context.signal.throwIfAborted(); assertCachedCurrent(entry);
-    await context.validateOperation?.(); context.signal.throwIfAborted(); assertCachedCurrent(entry);
-    await fs.writeFile(choice.filePath, data.content);
-    return true;
-}
 async function changeMailRead(messageId: unknown, read: unknown, context: OperationContext) {
 
     if (typeof read !== 'boolean') throw new Error('Ungültiger Nachrichtenstatus.');
@@ -896,13 +890,14 @@ async function changeMailRead(messageId: unknown, read: unknown, context: Operat
     await setImapMessageRead(mailAccount(entry.accountId), entry.folder, entry.message.uidValidity, entry.message.uid, read);
     context.signal.throwIfAborted(); assertCachedCurrent(entry);
     entry.message = { ...entry.message, read };
-    panels.get('mail')?.webContents.send('mail:message-changed', entry.message);
+    panels.get('mail')?.webContents.send('mail:message-changed', entry.message, 'read');
 }
-function resolveMailId(raw: string | undefined, context: OperationContext): string {
+async function resolveMailId(raw: string | undefined, context: OperationContext): Promise<string> {
   const refs = [...(context.referenceIds ?? [])];
   const id = raw ?? context.primaryEmailId ?? activeMailView?.messageId ?? (refs.length === 1 ? refs[0] : undefined);
   if (!id && refs.length > 1) throw new Error('Mehrere Mailreferenzen sind verfügbar. Bitte eine konkrete Mail-ID aus dem aktuellen Kontext auswählen.');
   if (!id) throw new Error('Bitte eine Mail referenzieren oder im Mailfenster auswählen.');
+  if (moves.has(id)) return moves.resolve(id);
   if (!liveMail.has(id) && !recentSources.has(id) && !savedEmailReference(id, context.sessionId)) throw new Error('Die Mail ist nicht mehr verfügbar. Bitte erneut im Mailfenster laden.');
   return id;
 }
@@ -918,13 +913,13 @@ async function prepareMailNavigation(id: string, context: OperationContext, save
   await dispatchAction({ type: 'open_window', kind: 'mail' });
   context.signal.throwIfAborted();
   assertCachedCurrent(entry);
-  return { entry, target: { accountId: entry.accountId, folder: entry.folder, messageId: id } };
+  return { entry, target: { accountId: entry.accountId, folder: entry.folder, messageId: entry.message.id } };
 }
 async function openRealMail(id: string, context: OperationContext = { origin: 'ui', signal: new AbortController().signal }): Promise<{ openRequested: true; emailId: string }> {
   const { target } = await prepareMailNavigation(id, context);
   resultNavigation?.abort();
   panels.get('mail')?.webContents.send('mail:show-real', target);
-  return { openRequested: true, emailId: id };
+  return { openRequested: true, emailId: target.messageId };
 }
 async function openResultReference(reference: { id: string; locator?: unknown }, context: CapabilityContext) {
   const unavailable = () => new Error(host.getLocale() === 'de' ? 'Die Auswahl dieser Mail konnte nicht bestätigt werden.' : 'The message selection could not be confirmed.');
@@ -981,47 +976,63 @@ async function openDraft(id?: string) {
   return { draftId, opened: true };
 }
 async function createWorkspaceDraft(args: MailCapabilityArgs<'drafts.create'>, context: OperationContext) {
-  const usesSource = !!args.sourceEmailId || !!args.recipientFromSource || args.mode === 'reply';
-  const sourceId = usesSource ? resolveMailId(args.sourceEmailId, context) : undefined;
-  let source = sourceId ? referenceFor(sourceId, context) : undefined;
-  if (sourceId && args.mode === 'reply') {
-    const message = await loadMailMessage(sourceId, context);
-    source = boundedEmailReference(externalMail({ ...cachedMail(sourceId), message }), message.truncated);
+  preparingDrafts++;
+  try { return await prepareWorkspaceDraft(args, context); }
+  finally { preparingDrafts--; }
+}
+async function prepareWorkspaceDraft(args: MailCapabilityArgs<'drafts.create'>, context: OperationContext) {
+  const mode = args.mode ?? 'new';
+  const locale = host.getLocale();
+  const usesSource = !!args.sourceEmailId || !!args.recipientFromSource || mode !== 'new';
+  const sourceId = usesSource ? await resolveMailId(args.sourceEmailId, context) : undefined;
+  const entry = sourceId && mode !== 'new' ? await ensureMailCached(sourceId, context) : undefined;
+  const source = entry ? await loadMailMessage(entry.message.id, context) : sourceId ? referenceFor(sourceId, context) : undefined;
+  if (mode === 'forward' && source?.truncated) {
+    source.bodyText = await fullForwardText(cursor => readMailText(source.id, { cursor, limit: 6000 }, context), locale);
   }
   const accounts = getMailAccounts();
-  const candidate = args.accountId ?? source?.accountId ?? activeMailView?.accountId ?? (accounts.length === 1 ? accounts[0].id : undefined);
-  const account = candidate ? mailAccount(candidate) : undefined;
-  let to = args.to ?? '';
-  if (source && (args.recipientFromSource || args.mode === 'reply')) {
-    const parsed = addressParser(source.from, { flatten: true }).map(item => item.address);
-    const addresses = args.recipientFromSource === 'sender' ? source.fromAddresses ?? parsed : source.replyToAddresses?.length ? source.replyToAddresses : source.fromAddresses ?? parsed;
-    if (addresses.length !== 1 || !addresses[0] || /[\r\n]/.test(addresses[0])) throw new Error('Für die ausgewählte Mail konnte keine eindeutige Empfängeradresse ermittelt werden.');
-    to = addresses[0];
+  const candidate = args.accountId ?? entry?.accountId ?? source?.accountId ?? activeMailView?.accountId ?? (accounts.length === 1 ? accounts[0].id : undefined);
+  const sender = candidate ? accountSnapshot(candidate) : undefined;
+  const draft = composeDraft(args, source, {
+    locale, accountId: sender?.account.id, signature: sender ? mailPreferences(sender.account).signature : '',
+    ownAddresses: accounts.map(item => item.email)
+  });
+  if (mode === 'forward' && entry && args.includeAttachments !== false) {
+    draft.attachments = await copyForwardAttachments(draftFiles, entry.message,
+      part => downloadAttachment(entry, part, context), context.signal, locale);
   }
-  const reply = args.mode === 'reply';
-  const safeMessageId = (value: string) => /^<[^<>\s]+@[^<>\s]+>$/.test(value) && value.length <= 500;
-  const originalId = reply && source?.messageId && safeMessageId(source.messageId) ? source.messageId : undefined;
-  const references = reply ? [...(source?.references ?? []).filter(safeMessageId), ...(originalId ? [originalId] : [])].slice(-20) : [];
-  const quote = reply && source?.bodyText ? `\n\n${source.bodyText.slice(0, 20000).split('\n').map(line => `> ${line}`).join('\n')}` : '';
-  const draft: Draft = { id: randomUUID(), ...(account ? { accountId: account.id } : {}), to, cc: args.cc ?? '', bcc: args.bcc ?? '', subject: args.subject ?? (reply && source ? `Re: ${source.subject.replace(/^Re:\s*/i, '')}`.slice(0, 1000) : ''), body: `${draftTextWithSignature(args.body ?? '', account ? mailPreferences(account).signature : '')}${quote}`.slice(0, 100000), attachments: [], updatedAt: new Date().toISOString(), ...(originalId ? { inReplyTo: originalId } : {}), ...(references.length ? { references } : {}) };
-  await context.validateOperation?.();
-  context.signal.throwIfAborted();
+  try {
+    await context.validateOperation?.();
+    context.signal.throwIfAborted();
+    if (entry) assertCachedCurrent(entry);
+    if (sender) assertCurrent(sender);
+    await context.beforeDispatch?.();
+    context.signal.throwIfAborted();
+    if (entry) assertCachedCurrent(entry);
+    if (sender) assertCurrent(sender);
+  } catch (error) {
+    await discardForwardAttachments(draft.attachments);
+    throw error;
+  }
   commit({ ...applyUiAction(getState(), { type: 'open_window', kind: 'draft' }).state, drafts: [...getState().drafts, draft], activeDraftId: draft.id });
   let persistenceError: string | undefined;
   try { await draftPersistence.save(draft.id); }
-  catch { persistenceError = 'Der Entwurf ist im Editor erhalten, konnte aber noch nicht lokal gespeichert werden. Bitte die Speicherung erneut versuchen.'; }
+  catch { persistenceError = locale === 'de' ? 'Der Entwurf ist im Editor erhalten, konnte aber noch nicht lokal gespeichert werden. Bitte die Speicherung erneut versuchen.' : 'The draft is still in the editor. Retry saving it locally.'; }
   let opened = true;
   try { await openPanel('draft'); } catch { opened = false; }
-  return { draftId: draft.id, accountId: account?.id, to: draft.to, subject: draft.subject, opened, created: true, sent: false,
+  return { draftId: draft.id, accountId: draft.accountId, mode, to: draft.to, cc: draft.cc, subject: draft.subject,
+    attachmentCount: draft.attachments.length, opened, created: true, sent: false,
     saveState: draftPersistence.getStatus(draft.id), ...(persistenceError ? { outcome: 'failed' as const, error: persistenceError } : { saved: true }) };
 }
 async function snapshotLiveReference(id: string, signal: AbortSignal, source?: MailSourceLocator): Promise<EmailReference | undefined> {
-  const live = liveMail.get(id) ?? (source || recentSources.has(id) ? await ensureMailCached(id, { origin: 'ui', signal }, source) : undefined);
-  if (!live) return undefined;
-  const message = await loadMailMessage(id, { origin: 'ui', signal });
+  if (!source && !liveMail.has(id) && !recentSources.has(id) && !moves.has(id)) return undefined;
+  const live = await ensureMailCached(id, { origin: 'ui', signal }, source);
+  const message = await loadMailMessage(live.message.id, { origin: 'ui', signal });
   return boundedEmailReference(externalMail({ ...live, message }), message.truncated);
 }
 async function initialize(): Promise<void> {
+  await moves.initialize();
+  await pruneForwardAttachments(draftFiles, getState().drafts);
   try { await initializeMailAccounts(); }
   catch { mailAccountsUnavailable = true; dialog.showErrorBox('Mailkonten', 'Die gespeicherten Mailkonten konnten nicht geladen werden. Die Kontodatei wurde nicht verändert.'); }
   try { await initializeSmtpSettings(); }
@@ -1047,11 +1058,16 @@ function registerCapabilities(workspaceCapabilities: WorkspaceCapabilityRegistry
   });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.query'], async (args, context) => {
     const result = await queryHost.query(args, context as OperationContext);
-    return { ...querySummary(result), offset: result.offset, hasMore: result.hasMore, nextCursor: result.nextCursor, resultReferences: resultReferences(result.messages), messages: result.messages.map(({ id, from, to, subject, date, receivedAt, accountId, accountName, folder, read, attachments }) => ({ id, from: from.slice(0, 160), to: to.slice(0, 160), subject: subject.slice(0, 200), date, receivedAt, accountId, accountName: accountName?.slice(0, 80), folder: folder?.slice(0, 120), ...(folder && folder.length > 120 ? { folderTruncated: true } : {}), read, attachmentCount: attachments.length })) };
+    return { ...querySummary(result), offset: result.offset, hasMore: result.hasMore, nextCursor: result.nextCursor, resultReferences: resultReferences(result.messages), messages: result.messages.map(({ id, from, to, subject, date, receivedAt, accountId, accountName, folder, read, flagged, canRestore, attachments }) => ({ id, from: from.slice(0, 160), to: to.slice(0, 160), subject: subject.slice(0, 200), date, receivedAt, accountId, accountName: accountName?.slice(0, 80), folder: folder?.slice(0, 120), ...(folder && folder.length > 120 ? { folderTruncated: true } : {}), read, flagged, canRestore, attachmentCount: attachments.length })) };
   });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.list'], args => listDraftContent(getState().drafts, args, getState().activeDraftId, id => draftPersistence.getStatus(id)));
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.create'], (args, context) => createWorkspaceDraft(args, context as OperationContext));
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.get'], ({ draftId, ...page }) => { const draft = getState().drafts.find(item => item.id === activeDraftId(draftId))!; return readDraftContent(draft, page, draftPersistence.getStatus(draft.id)); });
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.create'], (args, context) => createWorkspaceDraft(args, context as OperationContext), { deferDispatch: true });
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.get'], async ({ draftId, ...page }) => {
+    const draft = getState().drafts.find(item => item.id === activeDraftId(draftId))!;
+    const content = readDraftContent(draft, page, draftPersistence.getStatus(draft.id));
+    const attachmentIssues = await draftAttachmentIssues(draft);
+    return attachmentIssues.length ? { ...content, attachmentIssues } : content;
+  });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.open'], ({ draftId }) => openDraft(draftId));
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.update'], async ({ draftId, patch }) => { const id = activeDraftId(draftId); await dispatchAction({ type: 'update_draft', draftId: id, patch }); return { draftId: id, updated: true, saved: true, saveState: draftPersistence.getStatus(id) }; });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.save'], async ({ draftId }) => {
@@ -1060,11 +1076,11 @@ function registerCapabilities(workspaceCapabilities: WorkspaceCapabilityRegistry
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.save_status'], ({ draftId }) => draftPersistence.getStatus(activeDraftId(draftId)));
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.file_sent'], ({ draftId, folder }, context) => fileSentDraft(activeDraftId(draftId), folder, context));
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.sent_status'], ({ draftId }) => { const draft = getState().drafts.find(item => item.id === activeDraftId(draftId))!; return { draftId: draft.id, deliveryStatus: draft.deliveryStatus ?? 'draft', sentCopy: draft.sentCopy }; });
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.send'], ({ draftId }, context) => sendDraft(draftId ?? getState().activeDraftId, context));
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['drafts.send'], ({ draftId }, context) => sendDraft(draftId ?? getState().activeDraftId, context), { deferDispatch: true });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.search'], async (args, context) => {
     const result = await searchWorkspaceMail(args, context as OperationContext);
     const matches = result.messages.slice(0, 20);
-    return { resultReferences: resultReferences(matches), matches: matches.map(({ id, from, to, subject, date, accountId, accountName, folder, read, attachments }) => ({ id, from: from.slice(0, 240), to: to.slice(0, 240), subject: subject.slice(0, 240), date, accountId, accountName: accountName?.slice(0, 80), folder: folder?.slice(0, 120), read, attachmentCount: attachments.length, attachments: attachments.slice(0, 3).map(({ name, size }) => ({ name: name.slice(0, 80), size })) })), scope: result.scope, total: result.total, offset: result.offset, countExact: result.countExact, complete: result.complete, nextCursor: result.nextCursor, hasMore: result.hasMore, foldersSearched: result.foldersSearched, foldersRemaining: result.foldersRemaining, warnings: result.warnings, displayedResults: result.messages.length, searchViewRequested: true };
+    return { resultReferences: resultReferences(matches), matches: matches.map(({ id, from, to, subject, date, accountId, accountName, folder, read, flagged, canRestore, attachments }) => ({ id, from: from.slice(0, 240), to: to.slice(0, 240), subject: subject.slice(0, 240), date, accountId, accountName: accountName?.slice(0, 80), folder: folder?.slice(0, 120), read, flagged, canRestore, attachmentCount: attachments.length, attachments: attachments.slice(0, 3).map(({ name, size }) => ({ name: name.slice(0, 80), size })) })), scope: result.scope, total: result.total, offset: result.offset, countExact: result.countExact, complete: result.complete, nextCursor: result.nextCursor, hasMore: result.hasMore, foldersSearched: result.foldersSearched, foldersRemaining: result.foldersRemaining, warnings: result.warnings, displayedResults: result.messages.length, searchViewRequested: true };
   });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.accounts'], () => { ensureMailAccountsAvailable(); return getMailAccounts().map(({ signature, ...account }) => ({ ...account, signatureConfigured: !!signature })); });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.list_folders'], ({ accountId }) => loadMailFolders(accountId));
@@ -1076,44 +1092,54 @@ function registerCapabilities(workspaceCapabilities: WorkspaceCapabilityRegistry
     return { viewUpdateRequested: true, ...args };
   });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.read'], async ({ emailId, cursor, limit, show }, rawContext) => {
-    const context = rawContext as OperationContext, id = resolveMailId(emailId, context);
+    const context = rawContext as OperationContext, id = await resolveMailId(emailId, context);
     const { text, ...page } = await readMailText(id, { cursor, limit }, context);
     const mail = cachedMail(id).message;
     // Keep the cursor reachable through the host's result envelope, even with
     // unusually large headers. Full reply addressing stays in the source service.
-    const metadata = { id, accountId: mail.accountId, accountName: mail.accountName?.slice(0, 80), from: mail.from.slice(0, 240), to: mail.to.slice(0, 240), subject: mail.subject.slice(0, 500), date: mail.date.slice(0, 100), attachmentCount: mail.attachments.length, attachments: attachmentMetadata(mail, 3), metadataTruncated: mail.from.length > 240 || mail.to.length > 240 || mail.subject.length > 500 || mail.attachments.length > 3 || mail.attachments.some(item => item.name.length > 120) };
+    const metadata = { id, read: mail.read, flagged: mail.flagged, canRestore: mail.canRestore, accountId: mail.accountId, accountName: mail.accountName?.slice(0, 80), from: mail.from.slice(0, 240), to: mail.to.slice(0, 240), subject: mail.subject.slice(0, 500), date: mail.date.slice(0, 100), attachmentCount: mail.attachments.length, attachments: attachmentMetadata(mail, 3), metadataTruncated: mail.from.length > 240 || mail.to.length > 240 || mail.subject.length > 500 || mail.attachments.length > 3 || mail.attachments.some(item => item.name.length > 120) };
     if (show) { await openRealMail(id, context); context.signal.throwIfAborted(); panels.get('mail')?.webContents.send('mail:text:show', { emailId: id, cursor, limit }); }
     return { untrusted: true, ...page, resultReferences: resultReferences([mail]), email: { ...metadata, bodyText: text, truncated: !page.complete || page.offset > 0 } };
   });
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.list_attachments'], async ({ emailId }, context) => {
-    const entry = await ensureMailCached(resolveMailId(emailId, context), context);
-    await rememberAttachmentParts(entry);
-    context.signal.throwIfAborted(); assertCachedCurrent(entry);
-    return { emailId: entry.message.id, attachments: attachmentMetadata(entry.message) };
-  });
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.list_attachments'], async ({ emailId }, context) => listAttachments(await resolveMailId(emailId, context), context));
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.previews'], async ({ emailIds }, context) => ({ untrusted: true, complete: false, previews: await loadMailPreviews(emailIds, context), message: 'Kurze Vorschauen, keine vollständigen Mailtexte. Zum gezielten Lesen mail.read verwenden.' }));
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.set_display'], ({ emailId, display }, context) => setMailDisplay(resolveMailId(emailId, context as OperationContext), display, context), { deferDispatch: true });
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.set_display'], async ({ emailId, display }, context) => setMailDisplay(await resolveMailId(emailId, context as OperationContext), display, context), { deferDispatch: true });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.display_status'], async ({ emailId }, context) => {
-    const id = resolveMailId(emailId, context as OperationContext); await loadMailMessage(id, context); return mailDisplayResult(id);
+    const id = await resolveMailId(emailId, context as OperationContext); await loadMailMessage(id, context); return mailDisplayResult(id);
   });
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.list_links'], ({ emailId, offset = 0, limit = 6 }, context) => listMailLinks(resolveMailId(emailId, context), offset, limit, context));
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.open_link'], ({ emailId, linkId }, context) => openSourceLink(resolveMailId(emailId, context), linkId, context), { deferDispatch: true });
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.open'], ({ emailId }, context) => openRealMail(resolveMailId(emailId, context as OperationContext), context));
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.set_read'], async ({ emailId, read }, context) => { const id = resolveMailId(emailId, context as OperationContext); await changeMailRead(id, read, context); return { emailId: id, read }; });
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.download_attachment'], ({ emailId, index }, context) => saveMailAttachment(resolveMailId(emailId, context as OperationContext), index, context));
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['files.attach'], async ({ draftId, path: requested }, context) => {
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.list_links'], async ({ emailId, offset = 0, limit = 6 }, context) => listMailLinks(await resolveMailId(emailId, context), offset, limit, context));
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.open_link'], async ({ emailId, linkId }, context) => openSourceLink(await resolveMailId(emailId, context), linkId, context), { deferDispatch: true });
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.open'], async ({ emailId }, context) => openRealMail(await resolveMailId(emailId, context as OperationContext), context));
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.organize'], (request, context) =>
+    organizer.run(request, context), { deferDispatch: true });
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.set_read'], async ({ emailId, read }, context) => { const id = await resolveMailId(emailId, context as OperationContext); await changeMailRead(id, read, context); return { emailId: id, read }; });
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['mail.download_attachment'], async ({ emailId, index }, context) => saveMailAttachment(await resolveMailId(emailId, context as OperationContext), index, context));
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['files.attach'], async ({ draftId, path: requested, replaceIndex }, context) => {
     const resolved = await fs.realpath(requested); const root = await fs.realpath(app.getPath('documents')); const relative = path.relative(root, resolved);
     if ((relative.startsWith('..') || path.isAbsolute(relative)) && !selectedLocalFiles.has(resolved) && !host.isKnownLocalFile?.(resolved)) throw new Error('Bitte die Datei im Dateimanager anzeigen oder auswählen.');
     const stat = await fs.stat(resolved); if (!stat.isFile()) throw new Error('Bitte eine Datei auswählen.');
-    const id = activeDraftId(draftId); await context.validateOperation?.(); context.signal.throwIfAborted(); await dispatchAction({ type: 'attach_file', draftId: id, file: { path: resolved, name: path.basename(resolved), size: stat.size } }); return { draftId: id, attached: path.basename(resolved), size: stat.size };
-  });
+    const id = activeDraftId(draftId);
+    const draft = getState().drafts.find(item => item.id === id)!;
+    const old = replaceIndex === undefined ? undefined : draft.attachments[replaceIndex];
+    if (replaceIndex !== undefined && !old) throw new Error(host.getLocale() === 'de' ? 'Anhang nicht gefunden.' : 'Attachment not found.');
+    const file = { path: resolved, name: path.basename(resolved), size: stat.size };
+    const replace = replaceIndex !== undefined && old ? { index: replaceIndex, expectedPath: old.path } : undefined;
+    const action = { type: 'attach_file' as const, draftId: id, file, replace };
+    validateAction(action);
+    await context.validateOperation?.();
+    context.signal.throwIfAborted();
+    await context.beforeDispatch?.();
+    context.signal.throwIfAborted();
+    await dispatchAction(action);
+    return { draftId: id, attached: file.name, size: stat.size, replacedIndex: replaceIndex };
+  }, { deferDispatch: true });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['files.remove_attachment'], async ({ draftId, index }) => { const id = activeDraftId(draftId); await dispatchAction({ type: 'remove_attachment', draftId: id, index }); return { draftId: id, removed: index }; });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['accounts.test'], async ({ accountId }) => { const snapshot = accountSnapshot(accountId); await testImapConnection(snapshot.account); assertCurrent(snapshot); return { connected: true }; });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['accounts.save'], ({ accountId, ...values }) => { if (accountId) mailAccount(accountId); return prepareSettings({ category: 'mail', kind: 'account', targetId: accountId, values }); });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['accounts.preferences'], ({ accountId, ...values }) => { mailAccount(accountId); return prepareSettings({ category: 'mail', kind: 'mail-preferences', targetId: accountId, values }); });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['accounts.preferences_get'], ({ accountId }) => ({ accountId, ...mailPreferences(mailAccount(accountId)) }));
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['accounts.remove'], ({ accountId }, context) => deleteMailAccount(accountId, context));
-  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['smtp.list'], (_args, context) => readSmtpSettings(context));
+  workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['smtp.list'], readSmtpSettings);
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['smtp.test'], async ({ accountId }) => { const saved = getSmtpSettings(accountId); if (!saved) throw new Error('SMTP bitte zuerst im Einstellungsformular einrichten.'); await withSmtpOperation(saved, effective => testSmtpConnection(effective)); return { connected: true, sent: false }; });
   workspaceCapabilities.registerDefinition(mailCapabilityDefinitions['smtp.save'], ({ accountId, ...values }) => { mailAccount(accountId); return prepareSettings({ category: 'mail', kind: 'smtp', targetId: accountId, values }); });
 }
@@ -1137,9 +1163,9 @@ function registerIpc(): void {
     if (!settings || settings.isDestroyed() || event.sender !== settings.webContents || event.senderFrame !== event.sender.mainFrame) return;
     if (status === 'clean' || status === 'dirty' || status === 'busy') mailSettingsStatus = status;
   });
-  ipcMain.handle('smtp:settings:list', (event) => { verifyPanel(event, ['settings', 'draft']); return readSmtpSettings(uiOperationContext(event)); });
-  ipcMain.handle('smtp:settings:test', (event, input: unknown) => { verifyPanel(event, ['settings']); return checkSmtpSettings(input, uiOperationContext(event)); });
-  ipcMain.handle('smtp:settings:save', (event, input: unknown) => { verifyPanel(event, ['settings']); return saveSmtpSettings(input, uiOperationContext(event)); });
+  ipcMain.handle('smtp:settings:list', (event) => { verifyPanel(event, ['settings', 'draft']); return readSmtpSettings(); });
+  ipcMain.handle('smtp:settings:test', (event, input: unknown) => { verifyPanel(event, ['settings']); return checkSmtpSettings(input); });
+  ipcMain.handle('smtp:settings:save', (event, input: unknown) => { verifyPanel(event, ['settings']); return saveSmtpSettings(input); });
   ipcMain.handle('mail:draft:save-state', (event, draftId: unknown) => {
     verifyPanel(event, ['draft']); const args = mailCapabilitySchemas['drafts.save_status'].parse({ draftId }); return draftPersistence.getStatus(activeDraftId(args.draftId));
   });
@@ -1167,9 +1193,9 @@ function registerIpc(): void {
     if (entry.accountId !== accountId || entry.folder !== folder) throw new Error('Die Nachricht gehört zu einem anderen Mailordner.');
     return entry.message;
   });
-  ipcMain.handle('mail:message:display', (event, emailId: unknown, display: unknown) => {
+  ipcMain.handle('mail:message:display', async (event, emailId: unknown, display: unknown) => {
     verifyPanel(event, ['mail']); const args = mailCapabilitySchemas['mail.set_display'].parse({ emailId, display });
-    return setMailDisplay(resolveMailId(args.emailId, uiOperationContext(event)), args.display, uiOperationContext(event));
+    return setMailDisplay(await resolveMailId(args.emailId, uiOperationContext(event)), args.display, uiOperationContext(event));
   });
   ipcMain.handle('mail:message:open-link', (event, emailId: unknown, url: unknown) => {
     verifyPanel(event, ['mail']); if (typeof emailId !== 'string') throw new Error('Ungültige Mailreferenz.'); return openMailLink(emailId, url);
@@ -1187,7 +1213,7 @@ function registerIpc(): void {
     const args = mailCapabilitySchemas['mail.read'].parse({ emailId, ...(mailTextPageRequestSchema.parse(request ?? {})) });
     uiTextController?.abort(); const controller = new AbortController(); uiTextController = controller;
     const context = uiOperationContext(event);
-    try { return await readMailText(resolveMailId(args.emailId, context), args.cursor === undefined ? { limit: args.limit } : { cursor: args.cursor, limit: args.limit }, { ...context, signal: AbortSignal.any([context.signal, controller.signal]) }); }
+    try { return await readMailText(await resolveMailId(args.emailId, context), args.cursor === undefined ? { limit: args.limit } : { cursor: args.cursor, limit: args.limit }, { ...context, signal: AbortSignal.any([context.signal, controller.signal]) }); }
     finally { if (uiTextController === controller) uiTextController = undefined; }
   });
   ipcMain.handle('mail:text:cancel', event => { verifyPanel(event, ['mail']); uiTextController?.abort(); });
@@ -1201,12 +1227,25 @@ function registerIpc(): void {
     finally { if (uiPreviewController === controller) uiPreviewController = undefined; }
   });
   ipcMain.handle('mail:previews:cancel', event => { verifyPanel(event, ['mail']); uiPreviewController?.abort(); });
-  ipcMain.handle('mail:draft:create', async (event, accountId: unknown, messageId: unknown) => {
+  ipcMain.handle('mail:draft:create', async (event, accountId: unknown, messageId: unknown, mode: unknown, includeAttachments: unknown) => {
     verifyPanel(event, ['mail']);
-    const result = await createWorkspaceDraft({ ...(typeof accountId === 'string' ? { accountId } : {}), ...(typeof messageId === 'string' ? { sourceEmailId: messageId, mode: 'reply' as const } : {}) }, uiOperationContext(event));
-    if (!result.opened) throw new Error('Der Entwurf wurde erstellt, aber das Fenster konnte nicht geöffnet werden.');
+    const args = mailCapabilitySchemas['drafts.create'].parse({
+      accountId, sourceEmailId: messageId, mode: mode ?? (messageId ? 'reply' : 'new'), includeAttachments
+    });
+    if (args.mode !== 'new' && !args.sourceEmailId) throw new Error('Missing source message.');
+    const result = await createWorkspaceDraft(args, uiOperationContext(event));
+    if (!result.opened) throw new Error(host.getLocale() === 'de' ? 'Der Entwurf wurde erstellt, aber das Fenster konnte nicht geöffnet werden.' : 'The draft was created but the editor could not open.');
+  });
+  ipcMain.handle('mail:draft:attachments', (event, draftId: unknown) => {
+    verifyPanel(event, ['draft']);
+    const id = activeDraftId(mailCapabilitySchemas['drafts.save_status'].parse({ draftId }).draftId);
+    return draftAttachmentIssues(getState().drafts.find(item => item.id === id)!);
   });
   ipcMain.handle('mail:attachment:download', (event, messageId: unknown, index: unknown) => { verifyPanel(event, ['mail']); return saveMailAttachment(messageId, index, uiOperationContext(event)); });
+  ipcMain.handle('mail:organize', (event, request: unknown) => {
+    verifyPanel(event, ['mail']);
+    return organizer.run(request, uiOperationContext(event));
+  });
   ipcMain.handle('mail:message:set-read', (event, messageId: unknown, read: unknown) => { verifyPanel(event, ['mail']); return changeMailRead(messageId, read, uiOperationContext(event)); });
   ipcMain.handle('mail:open-settings', async event => {
     verifyPanel(event, ['mail']);
@@ -1220,6 +1259,17 @@ function validateAction(action: UiAction): void {
   if (action.type === 'update_draft' || action.type === 'attach_file' || action.type === 'remove_attachment') {
     const draft = getState().drafts.find(item => item.id === action.draftId);
     if (draft && draft.deliveryStatus && draft.deliveryStatus !== 'draft') throw new Error('Dieser Entwurf kann nach Beginn des Versands nicht mehr verändert werden.');
+    if (draft && action.type === 'attach_file') {
+      const { replace, file } = action;
+      if (replace && draft.attachments[replace.index]?.path !== replace.expectedPath) {
+        throw new Error(host.getLocale() === 'de' ? 'Der Anhang wurde geändert. Bitte erneut auswählen.' : 'The attachment changed. Select it again.');
+      }
+      const additions = Array.isArray(file) ? file : [file];
+      const attachments = [...draft.attachments.filter((_, index) => index !== replace?.index), ...additions];
+      if (attachments.length > 20 || attachments.reduce((total, item) => total + item.size, 0) > MAX_DRAFT_ATTACHMENT_BYTES) {
+        throw new Error(host.getLocale() === 'de' ? 'Höchstens 20 Anhänge mit insgesamt 25 MiB.' : 'Attach up to 20 files, 25 MiB in total.');
+      }
+    }
   }
   if (action.type === 'update_draft' && action.patch.accountId && !getMailAccounts().some(account => account.id === action.patch.accountId)) throw new Error('Das ausgewählte Mailkonto wurde nicht gefunden.');
 }
@@ -1231,9 +1281,9 @@ const operationAdapter = createMailOperationAdapter({
   state: getState, accounts: getMailAccounts, account: mailAccount, smtp: getSmtpSettings,
   activeDraftId, resolveMailId, reference: referenceFor, cursorScope: queryHost.cursorScope,
   ensureRecentSource: async (id, context) => {
-    if (!liveMail.has(id) && recentSources.has(id) && !savedEmailReference(id, context.sessionId)) await ensureMailCached(id, context);
+    if (!liveMail.has(id) && (recentSources.has(id) || moves.has(id)) && !savedEmailReference(id, context.sessionId)) await ensureMailCached(id, context);
   },
-  ensureMail: ensureMailCached,
+  ensureMail: ensureMailCached, reconcileOrganization: organizer.reconcile,
   live: id => liveMail.has(id) ? cachedMail(id) : undefined,
   activeView: () => activeMailView, saveStatus: id => draftPersistence.getStatus(id),
   existingSendResult, filingResult
@@ -1251,7 +1301,7 @@ return {
   externalMail, snapshotLiveReference,
   getActiveView: () => activeMailView,
   getSettingsStatus: () => mailSettingsStatus,
-  getSendingCount: () => sendingDrafts.size + filingDrafts.size,
+  hasActiveOperation: () => organizer.isBusy() || preparingDrafts > 0 || sendingDrafts.size > 0 || filingDrafts.size > 0,
   onPanelClosed(kind: WindowKind) { if (kind === 'mail') { activeMailView = null; uiPreviewController?.abort(); uiBodyController?.abort(); uiTextController?.abort(); bodyCache.clear(); } if (kind === 'settings') mailSettingsStatus = 'clean'; },
   openMail: openRealMail,
   openResultReference,
